@@ -75,6 +75,7 @@ app.innerHTML = `
         <button id="reset-dash">Reset dashboard</button>
         <button id="reset-view">Reset view</button>
         <label id="rt-toggle" class="rt-toggle" title="Experimental: lit elements light the model and the ground, with ray-traced shadows. Heavy on the GPU."><input type="checkbox" id="rt-enabled" /> Ray-traced lighting <span class="rt-tag">experimental</span></label>
+        <label id="glow-toggle" class="rt-toggle" title="How a light's glow is drawn. Bloom spreads the light smoothly. Photon sprites are the flat glow discs the game itself draws.">Glow <select id="glow-style"><option value="bloom">Bloom</option><option value="sprites">Photon sprites</option></select></label>
         <span id="gpu-label" class="gpu-label" hidden></span>
         <span class="spacer"></span>
         <span id="fps-label" style="font-size:11px;color:var(--text-dim);"></span>
@@ -148,6 +149,7 @@ function ensureViewer3d(): Viewer3D | null {
 		viewer3d.onInvalidate = invalidate;
 		viewer3d.onStatus = renderModelStatus;
 		viewer3d.setRayTracing((document.getElementById("rt-enabled") as HTMLInputElement | null)?.checked ?? false);
+		viewer3d.setGlowStyle(((document.getElementById("glow-style") as HTMLSelectElement | null)?.value ?? "bloom") as "bloom" | "sprites");
 		const gpu = document.getElementById("gpu-label")!;
 		const name = viewer3d.gpuName();
 		gpu.textContent = name ? `GPU: ${name}` : "";
@@ -185,6 +187,7 @@ function applyViewMode() {
 	(document.getElementById("view-3d") as HTMLButtonElement).disabled = webglFailed;
 	(document.getElementById("reset-view") as HTMLButtonElement).hidden = !is3d;
 	document.getElementById("rt-toggle")!.hidden = !is3d;
+	document.getElementById("glow-toggle")!.hidden = !is3d;
 	const gpuLabel = document.getElementById("gpu-label")!;
 	gpuLabel.hidden = !is3d || gpuLabel.textContent === "";
 	if (is3d) {
@@ -211,6 +214,20 @@ function setViewMode(mode: "3d" | "2d") {
 document.getElementById("view-3d")!.addEventListener("click", () => setViewMode("3d"));
 document.getElementById("view-2d")!.addEventListener("click", () => setViewMode("2d"));
 document.getElementById("reset-view")!.addEventListener("click", () => viewer3d?.frame());
+const glowSelect = document.getElementById("glow-style") as HTMLSelectElement;
+try {
+	if (localStorage.getItem("emission.glow") === "sprites") glowSelect.value = "sprites";
+} catch {
+	/* no storage */
+}
+glowSelect.addEventListener("change", () => {
+	try {
+		localStorage.setItem("emission.glow", glowSelect.value);
+	} catch {
+		/* no storage */
+	}
+	viewer3d?.setGlowStyle(glowSelect.value as "bloom" | "sprites");
+});
 const rtBox = document.getElementById("rt-enabled") as HTMLInputElement;
 const applyRayTracing = () => {
 	viewer3d?.setRayTracing(rtBox.checked);
@@ -750,7 +767,7 @@ function loop(t: number) {
 	if (player && renderer && (playing || needsRender)) {
 		if (playing) player.advance(dt);
 		const states = player.getElementStates();
-		if (viewMode === "3d" && viewer3d) viewer3d.draw(states, player.getBoneAngles());
+		if (viewMode === "3d" && viewer3d) viewer3d.draw(states, player.getBoneAngles(), player.simTimeMs / 1000);
 		else renderer.draw(states);
 		needsRender = false;
 	}

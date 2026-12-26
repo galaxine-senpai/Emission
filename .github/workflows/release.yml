@@ -1,0 +1,47 @@
+# Builds the desktop app and attaches it to a draft GitHub release.
+#
+# Runs when a version tag (v1.2.3) is pushed, or by hand from the Actions tab.
+# Produces, for Windows:
+#   Emission-Setup-<version>.exe     the full installer
+#   Emission-Portable-<version>.exe  a single file that runs without installing
+# The release is created as a draft so it can be checked before it goes public.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v0.1.0). Must already exist."
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --win --publish never
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          draft: true
+          generate_release_notes: true
+          files: |
+            app/release/Emission-Setup-*.exe
+            app/release/Emission-Portable-*.exe

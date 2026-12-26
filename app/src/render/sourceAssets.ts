@@ -73,6 +73,7 @@ export function resetAssetCaches(): void {
 	modelCache.clear();
 	materialCache.clear();
 	textureCache.clear();
+	surfaceCache.clear();
 }
 
 // ---- textures ---------------------------------------------------------------
@@ -140,9 +141,173 @@ async function readVmt(path: string, depth = 0): Promise<Vmt | null> {
 	if (vmt.shader === "patch" && vmt.include && depth < 4) {
 		const basePath = norm(vmt.include).replace(/^materials\//, "").replace(/\.vmt$/, "");
 		const base = await readVmt(basePath, depth + 1);
-		if (base) return { shader: base.shader, params: { ...base.params, ...vmt.params } };
+		if (base) return { shader: base.shader, params: { ...base.params, ...vmt.params }, proxies: [...base.proxies, ...vmt.proxies] };
 	}
 	return vmt;
+}
+
+// ---- light surfaces (animated textures) -------------------------------------
+
+/** What a light's Shape / Detail / DrawMaterial name resolves to: a texture,
+ * and for a material with a texture transform, a function that moves it. */
+export interface LightSurface {
+	texture: THREE.Texture;
+	alphaTest: boolean;
+	/** Advance the material's proxies to `time` seconds. */
+	update?: (time: number) => void;
+}
+
+const numbers = (v: string | undefined): number[] =>
+	(v ?? "")
+		.replace(/[[\]{}]/g, " ")
+		.trim()
+		.split(/\s+/)
+		.map(Number)
+		.filter((x) => Number.isFinite(x));
+
+/** The subset of Source's material proxies that drive a texture transform
+ * (LinearRamp, Sine, the arithmetic ones, TextureScroll, TextureTransform),
+ * evaluated the way the engine does, in file order. */
+function textureAnimator(vmt: Vmt, texture: THREE.Texture): ((time: number) => void) | undefined {
+	const p = vmt.params;
+	const uses = vmt.proxies.some((x) => x.name === "texturetransform" || x.name === "texturescroll");
+	const staticTransform = p["$basetexturetransform"];
+	if (!uses && !staticTransform) return undefined;
+
+	const vars = new Map<string, number[]>();
+	const read = (ref: string | undefined, fallback = 0): number[] => {
+		if (ref === undefined) return [fallback];
+		const m = /^(\$[\w]+)(?:\[(\d)\])?$/.exec(ref.toLowerCase());
+		if (!m) {
+			const n = numbers(ref);
+			return n.length ? n : [fallback];
+		}
+		let v = vars.get(m[1]);
+		if (!v) vars.set(m[1], (v = numbers(p[m[1]])));
+		if (m[2] !== undefined) return [v[Number(m[2])] ?? fallback];
+		return v.length ? v : [fallback];
+	};
+	const write = (ref: string | undefined, value: number[]) => {
+		if (!ref) return;
+		const m = /^(\$[\w]+)(?:\[(\d)\])?$/.exec(ref.toLowerCase());
+		if (!m) return;
+		if (m[2] === undefined) vars.set(m[1], value);
+		else {
+			const v = read(m[1]).slice();
+			while (v.length <= Number(m[2])) v.push(0);
+			v[Number(m[2])] = value[0];
+			vars.set(m[1], v);
+		}
+	};
+	const pair = (v: number[], d: number): [number, number] => [v[0] ?? d, v[1] ?? v[0] ?? d];
+
+	texture.matrixAutoUpdate = false;
+	const apply = (t: [number, number], s: [number, number], angleDeg: number, c: [number, number]) =>
+		// Source: uv' = T(center + translate) * R * S * T(-center) * uv.
+		texture.matrix.setUvTransform(t[0], t[1], s[0], s[1], (angleDeg * Math.PI) / 180, c[0], c[1]);
+
+	if (staticTransform && !uses) {
+		const grab = (word: string, d: number) => {
+			const m = new RegExp(word + "\\s+(-?[\\d.]+)(?:\\s+(-?[\\d.]+))?").exec(staticTransform.toLowerCase());
+			return m ? pair([parseFloat(m[1]), m[2] !== undefined ? parseFloat(m[2]) : NaN].filter(Number.isFinite), d) : ([d, d] as [number, number]);
+		};
+		apply(grab("translate", 0), grab("scale", 1), grab("rotate", 0)[0], grab("center", 0.5));
+		return undefined;
+	}
+
+	return (time: number) => {
+		vars.clear();
+		for (const { name, params: q } of vmt.proxies) {
+			const a = () => read(q.srcvar1)[0];
+			const b = () => read(q.srcvar2)[0];
+			switch (name) {
+				case "linearramp":
+					write(q.resultvar, [(parseFloat(q.rate) || 0) * time + (parseFloat(q.initialvalue) || 0)]);
+					break;
+				case "sine": {
+					const period = read(q.sineperiod, 1)[0] || 1;
+					const min = read(q.sinemin, 0)[0];
+					const max = read(q.sinemax, 1)[0];
+					const off = read(q.timeoffset, 0)[0];
+					write(q.resultvar, [min + (max - min) * (Math.sin((2 * Math.PI * (time - off)) / period) * 0.5 + 0.5)]);
+					break;
+				}
+				case "add":
+					write(q.resultvar, [a() + b()]);
+					break;
+				case "subtract":
+					write(q.resultvar, [a() - b()]);
+					break;
+				case "multiply":
+					write(q.resultvar, [a() * b()]);
+					break;
+				case "divide":
+					write(q.resultvar, [b() !== 0 ? a() / b() : 0]);
+					break;
+				case "int":
+					write(q.resultvar, [Math.trunc(a())]);
+					break;
+				case "frac":
+					write(q.resultvar, [a() - Math.trunc(a())]);
+					break;
+				case "equals":
+					write(q.resultvar, read(q.srcvar1));
+					break;
+				case "texturescroll": {
+					const rate = read(q.texturescrollrate, 1)[0];
+					const ang = (read(q.texturescrollangle, 0)[0] * Math.PI) / 180;
+					apply([rate * time * Math.cos(ang), rate * time * Math.sin(ang)], [1, 1], 0, [0.5, 0.5]);
+					break;
+				}
+				case "texturetransform":
+					apply(
+						q.translatevar ? pair(read(q.translatevar), 0) : [0, 0],
+						q.scalevar ? pair(read(q.scalevar), 1) : [1, 1],
+						q.rotatevar ? read(q.rotatevar)[0] : 0,
+						q.centervar ? pair(read(q.centervar), 0.5) : [0.5, 0.5],
+					);
+					break;
+			}
+		}
+	};
+}
+
+const surfaceCache = new Map<string, Promise<LightSurface | null>>();
+
+/** Resolve a light's material name. A .vmt wins over a bare texture of the
+ * same name, since it may transform or animate that texture. */
+export function loadLightSurface(name: string): Promise<LightSurface | null> {
+	const key = norm(name).replace(/\.(vmt|vtf|png)$/, "");
+	let p = surfaceCache.get(key);
+	if (!p) {
+		p = (async (): Promise<LightSurface | null> => {
+			const vmt = (await hasAsset(`materials/${key}.vmt`)) ? await readVmt(key) : null;
+			if (!vmt) {
+				const direct = await loadTexture(key);
+				return direct ? { texture: direct.texture, alphaTest: false } : null;
+			}
+			const base = vmt.params["$basetexture"];
+			const loaded = base ? await loadTexture(base) : null;
+			if (!loaded) return null;
+			const alphaTest = truthy(vmt.params["$alphatest"]);
+			// The transform lives on the texture, so an animated one is a
+			// private copy (sharing the image).
+			const probe = loaded.texture.clone();
+			const update = textureAnimator(vmt, probe);
+			if (!update && probe.matrixAutoUpdate) {
+				probe.dispose();
+				return { texture: loaded.texture, alphaTest };
+			}
+			probe.needsUpdate = true;
+			update?.(0);
+			return { texture: probe, alphaTest, update };
+		})().catch((e) => {
+			console.warn(`could not load light surface ${key}:`, e);
+			return null;
+		});
+		surfaceCache.set(key, p);
+	}
+	return p;
 }
 
 const truthy = (v: string | undefined) => v !== undefined && v !== "0" && v !== "";

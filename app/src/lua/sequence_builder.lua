@@ -391,6 +391,14 @@ function Photon2.SequenceBuilder:SetTiming( frameDuration )
 	return self
 end
 
+-- Makes the elements drift slightly out of step with each other. They start together, and then every
+-- few seconds each one picks at random whether to play on time or one step late.
+---@param interval? number (Default = `2`) Average seconds between an element's picks.
+function Photon2.SequenceBuilder:SetDrift( interval )
+	self.DriftInterval = interval or 2
+	return self
+end
+
 setmetatable( Photon2.SequenceBuilder, {
 	__call = function()
 		return setmetatable( { _previous = {} }, Photon2.SequenceBuilder )

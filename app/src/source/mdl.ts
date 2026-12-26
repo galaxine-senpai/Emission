@@ -18,6 +18,12 @@ export interface SourceBone {
 	 * bind transform -- studiomdl bakes a 90 degree turn into it for static
 	 * props -- so it has to be read rather than derived. */
 	poseToBone: number[];
+	/** This bone's pose in the first frame of the model's first animation
+	 * (its idle), where that differs from pos / quat. Non-static models
+	 * carry their orientation here: studiomdl leaves their vertices a
+	 * quarter turn from the entity and turns the root bone back. */
+	animPos?: [number, number, number];
+	animQuat?: [number, number, number, number];
 }
 
 export interface SourceMesh {
@@ -179,6 +185,66 @@ function readVtx(buf: ArrayBuffer): number[][][][] {
 	return out;
 }
 
+function float16(h: number): number {
+	const sign = h & 0x8000 ? -1 : 1;
+	const exp = (h >> 10) & 31;
+	const frac = h & 1023;
+	if (exp === 0) return sign * 2 ** -14 * (frac / 1024);
+	if (exp === 31) return frac ? NaN : sign * Infinity;
+	return sign * 2 ** (exp - 15) * (1 + frac / 1024);
+}
+
+/** Frame 0 of the first animation, for bones stored uncompressed (which is
+ * how studiomdl writes a single-frame idle). Bones it does not mention, and
+ * ones stored as animated value streams, keep their bind pose. */
+function readIdlePose(dv: DataView, bones: SourceBone[]): void {
+	const numAnims = dv.getInt32(180, true);
+	const desc = dv.getInt32(184, true);
+	if (numAnims < 1 || desc <= 0 || desc + 100 > dv.byteLength) return;
+	const animBlock = dv.getInt32(desc + 52, true);
+	const animIndex = dv.getInt32(desc + 56, true);
+	if (animBlock !== 0 || animIndex === 0) return; // none, or in an external block
+	const RAWPOS = 0x01, RAWROT = 0x02, ANIMPOS = 0x04, ANIMROT = 0x08, DELTA = 0x10, RAWROT2 = 0x20;
+	let o = desc + animIndex;
+	for (let guard = 0; guard < 256; guard++) {
+		if (o + 4 > dv.byteLength) return;
+		const bone = dv.getUint8(o);
+		const flags = dv.getUint8(o + 1);
+		const next = dv.getInt16(o + 2, true);
+		if (bone === 255) return;
+		const b = bones[bone];
+		let p = o + 4;
+		if (b && !(flags & DELTA)) {
+			if (flags & ANIMROT) p += 6;
+			if (flags & RAWROT && p + 6 <= dv.byteLength) {
+				// Quaternion48: x 16, y 16, z 15 bits, then w's sign.
+				const x = (dv.getUint16(p, true) - 32768) / 32768;
+				const y = (dv.getUint16(p + 2, true) - 32768) / 32768;
+				const zw = dv.getUint16(p + 4, true);
+				const z = ((zw & 0x7fff) - 16384) / 16384;
+				const w = Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z)) * (zw & 0x8000 ? -1 : 1);
+				b.animQuat = [x, y, z, w];
+				p += 6;
+			}
+			if (flags & RAWROT2 && p + 8 <= dv.byteLength) {
+				// Quaternion64: x, y, z 21 bits each, then w's sign.
+				const v = dv.getBigUint64(p, true);
+				const part = (shift: bigint) => (Number((v >> shift) & 0x1fffffn) - 1048576) / 1048576.5;
+				const x = part(0n), y = part(21n), z = part(42n);
+				const w = Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z)) * (v >> 63n ? -1 : 1);
+				b.animQuat = [x, y, z, w];
+				p += 8;
+			}
+			if (flags & ANIMPOS) p += 6;
+			if (flags & RAWPOS && p + 6 <= dv.byteLength) {
+				b.animPos = [float16(dv.getUint16(p, true)), float16(dv.getUint16(p + 2, true)), float16(dv.getUint16(p + 4, true))];
+			}
+		}
+		if (next === 0) return;
+		o += next;
+	}
+}
+
 export function parseSourceModel(mdlBuf: ArrayBuffer, vvdBuf: ArrayBuffer, vtxBuf: ArrayBuffer): SourceModel {
 	const dv = new DataView(mdlBuf);
 	if (dv.byteLength < 408 || dv.getInt32(0, true) !== MDL_ID) throw new Error("not an MDL file");
@@ -201,6 +267,8 @@ export function parseSourceModel(mdlBuf: ArrayBuffer, vvdBuf: ArrayBuffer, vtxBu
 			poseToBone: Array.from({ length: 12 }, (_, k) => f32(o + 96 + k * 4)),
 		});
 	}
+
+	readIdlePose(dv, bones);
 
 	const materials: string[] = [];
 	const numTextures = i32(204);

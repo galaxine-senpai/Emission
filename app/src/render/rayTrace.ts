@@ -29,8 +29,18 @@ export const rtUniforms = {
 	/** x: beam tightness. 0 = all round (a lit mesh), 1 = a broad forward
 	 * spread (a 2D light), higher = a tighter beam (a projected light).
 	 * y: emitter radius, which softens the inverse-square falloff up close
-	 * and stops the shadow ray short of the fixture the light sits in. */
-	rtParams: { value: Array.from({ length: MAX_RT_LIGHTS }, () => new THREE.Vector2()) },
+	 * and spreads the shadow rays (soft shadows).
+	 * z: for a spot, the cosine of the cone's half angle (0 = not a spot).
+	 * w: how far in front of the light shadows start, for a light that sits
+	 * inside its own housing. */
+	rtParams: { value: Array.from({ length: MAX_RT_LIGHTS }, () => new THREE.Vector4()) },
+	/** Strength of bounced light (0 = off). */
+	rtBounce: { value: 1 },
+	/** The ground: its plane (normal, offset), its disc (centre, radius) and
+	 * its albedo, so bounce rays can land on it without it being in the BVH. */
+	rtGround: { value: new THREE.Vector4(0, 0, 1, 1e6) },
+	rtGroundCentre: { value: new THREE.Vector4() },
+	rtGroundAlbedo: { value: new THREE.Vector3() },
 };
 
 const FRAG_PARS = /* glsl */ `
@@ -46,15 +56,37 @@ uniform int rtCount;
 uniform vec3 rtPos[${MAX_RT_LIGHTS}];
 uniform vec3 rtDir[${MAX_RT_LIGHTS}];
 uniform vec3 rtColor[${MAX_RT_LIGHTS}];
-uniform vec2 rtParams[${MAX_RT_LIGHTS}];
+uniform vec4 rtParams[${MAX_RT_LIGHTS}];
+uniform float rtBounce;
+uniform vec4 rtGround;
+uniform vec4 rtGroundCentre;
+uniform vec3 rtGroundAlbedo;
 varying vec3 vRtWorld;
+// How much of light i leaves it in direction "out".
+float rtEmit( int i, vec3 dirOut ) {
+	float facing = dot( rtDir[ i ], dirOut );
+	vec4 q = rtParams[ i ];
+	if ( q.z > 0.0 ) return smoothstep( q.z, mix( q.z, 1.0, 0.45 ), facing );
+	if ( q.x > 0.0 ) return pow( max( facing, 0.0 ), q.x );
+	return 1.0;
+}
 #endif
 `;
+
+/** Shadow rays per light, spread over the emitter's area (soft shadows). */
+const SHADOW_SAMPLES = 3;
+/** How many of the strongest lights get that many; the rest get one ray. */
+const SOFT_LIGHTS = 10;
+/** Rays per pixel that gather light bounced off nearby surfaces. */
+const BOUNCE_SAMPLES = 3;
 
 const FRAG_LIGHTS = /* glsl */ `
 #ifdef RT_LIGHTS
 {
 	vec3 rtN = normalize( inverseTransformDirection( geometryNormal, viewMatrix ) );
+	// A per-pixel rotation for the sample patterns (interleaved gradient noise).
+	float rtNoise = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+	vec3 rtOrigin = vRtWorld + rtN * 0.06;
 	for ( int i = 0; i < ${MAX_RT_LIGHTS}; i ++ ) {
 		if ( i >= rtCount ) break;
 		vec3 toLight = rtPos[ i ] - vRtWorld;
@@ -63,25 +95,95 @@ const FRAG_LIGHTS = /* glsl */ `
 		vec3 L = toLight / max( d, 1e-4 );
 		float nDotL = dot( rtN, L );
 		if ( nDotL <= 0.0 ) continue;
-		float facing = max( dot( rtDir[ i ], - L ), 0.0 );
-		float emit = rtParams[ i ].x > 0.0 ? pow( facing, rtParams[ i ].x ) : 1.0;
+		float emit = rtEmit( i, - L );
 		float r = rtParams[ i ].y;
 		vec3 radiance = rtColor[ i ] * emit / ( d2 + r * r );
 		if ( max( radiance.r, max( radiance.g, radiance.b ) ) * nDotL < 0.003 ) continue;
+		float visible = 1.0;
 		if ( rtHasBvh == 1 ) {
-			uvec4 rtFace = uvec4( 0u );
-			vec3 rtFaceNormal = vec3( 0.0 );
-			vec3 rtBary = vec3( 0.0 );
-			float rtSide = 1.0;
-			float rtDist = 0.0;
-			vec3 origin = vRtWorld + rtN * 0.06 + L * 0.02;
-			if ( bvhIntersectFirstHit( rtBvh, origin, L, rtFace, rtFaceNormal, rtBary, rtSide, rtDist ) && rtDist < d - r - 0.75 ) continue;
+			// Soft shadows: aim at points spread over the emitter's disc.
+			vec3 t1 = normalize( cross( L, abs( L.z ) < 0.9 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 1.0, 0.0, 0.0 ) ) );
+			vec3 t2 = cross( L, t1 );
+			float skip = 0.75 + r * 0.3 + rtParams[ i ].w;
+			visible = 0.0;
+			// The lights arrive strongest first; only those get the full spread.
+			int samples = i < ${SOFT_LIGHTS} ? ${SHADOW_SAMPLES} : 1;
+			for ( int s = 0; s < ${SHADOW_SAMPLES}; s ++ ) {
+				if ( s >= samples ) break;
+				float a = ( float( s ) * 2.39996323 ) + rtNoise * 6.2831853;
+				float rad = r * 0.7 * sqrt( ( float( s ) + 0.5 ) / float( samples ) );
+				vec3 target = rtPos[ i ] + ( t1 * cos( a ) + t2 * sin( a ) ) * rad;
+				vec3 dir = target - rtOrigin;
+				float len = length( dir );
+				dir /= len;
+				uvec4 rtFace = uvec4( 0u );
+				vec3 rtFaceNormal = vec3( 0.0 );
+				vec3 rtBary = vec3( 0.0 );
+				float rtSide = 1.0;
+				float rtDist = 0.0;
+				if ( ! ( bvhIntersectFirstHit( rtBvh, rtOrigin, dir, rtFace, rtFaceNormal, rtBary, rtSide, rtDist ) && rtDist < len - skip ) ) visible += 1.0;
+			}
+			visible /= float( samples );
+			if ( visible <= 0.0 ) continue;
 		}
 		IncidentLight rtLight;
-		rtLight.color = radiance;
+		rtLight.color = radiance * visible;
 		rtLight.direction = normalize( ( viewMatrix * vec4( L, 0.0 ) ).xyz );
 		rtLight.visible = true;
 		RE_Direct( rtLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+	}
+
+	// One bounce: look around the hemisphere, and where a ray lands on the
+	// model or the ground, take the light that surface is receiving.
+	if ( rtBounce > 0.0 ) {
+		vec3 b1 = normalize( cross( rtN, abs( rtN.z ) < 0.9 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 1.0, 0.0, 0.0 ) ) );
+		vec3 b2 = cross( rtN, b1 );
+		vec3 gathered = vec3( 0.0 );
+		for ( int s = 0; s < ${BOUNCE_SAMPLES}; s ++ ) {
+			// Cosine-weighted directions.
+			float u = ( float( s ) + fract( rtNoise * 7.31 + 0.5 ) ) / float( ${BOUNCE_SAMPLES} );
+			float a = ( float( s ) * 2.39996323 ) + rtNoise * 6.2831853;
+			float sr = sqrt( u );
+			vec3 dir = normalize( b1 * cos( a ) * sr + b2 * sin( a ) * sr + rtN * sqrt( 1.0 - u ) );
+			float hitDist = 1e9;
+			vec3 hitN = vec3( 0.0 );
+			vec3 albedo = vec3( 0.0 );
+			float towardGround = dot( dir, rtGround.xyz );
+			if ( towardGround < -1e-3 ) {
+				float t = - ( dot( rtOrigin, rtGround.xyz ) + rtGround.w ) / towardGround;
+				if ( t > 0.0 ) {
+					vec3 gp = rtOrigin + dir * t - rtGroundCentre.xyz;
+					if ( dot( gp, gp ) < rtGroundCentre.w * rtGroundCentre.w ) { hitDist = t; hitN = rtGround.xyz; albedo = rtGroundAlbedo; }
+				}
+			}
+			if ( rtHasBvh == 1 ) {
+				uvec4 rtFace = uvec4( 0u );
+				vec3 rtFaceNormal = vec3( 0.0 );
+				vec3 rtBary = vec3( 0.0 );
+				float rtSide = 1.0;
+				float rtDist = 0.0;
+				if ( bvhIntersectFirstHit( rtBvh, rtOrigin, dir, rtFace, rtFaceNormal, rtBary, rtSide, rtDist ) && rtDist < hitDist ) {
+					hitDist = rtDist;
+					hitN = rtFaceNormal * rtSide;
+					albedo = vec3( 0.45 );
+				}
+			}
+			if ( hitDist > 1e8 ) continue;
+			vec3 hp = rtOrigin + dir * hitDist;
+			vec3 e = vec3( 0.0 );
+			for ( int i = 0; i < ${MAX_RT_LIGHTS}; i ++ ) {
+				if ( i >= rtCount ) break;
+				vec3 toLight = rtPos[ i ] - hp;
+				float d2 = dot( toLight, toLight );
+				vec3 L = toLight * inversesqrt( max( d2, 1e-6 ) );
+				float r = rtParams[ i ].y;
+				e += rtColor[ i ] * ( rtEmit( i, - L ) * max( dot( hitN, L ), 0.0 ) / ( d2 + r * r ) );
+			}
+			// Capped, so a ray that lands right beside a light cannot sparkle.
+			gathered += albedo * min( e, vec3( 3.0 ) );
+		}
+		vec3 rtIrradiance = gathered * ( rtBounce / float( ${BOUNCE_SAMPLES} ) );
+		RE_IndirectDiffuse( rtIrradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 	}
 }
 #endif

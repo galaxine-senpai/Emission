@@ -47,6 +47,21 @@ which fails the build on any `innerHTML` sink that interpolates an unescaped
 value. The result is a static bundle in `app/dist/` (git-ignored) with no
 server component; `npm run preview` serves it locally.
 
+### Desktop packages
+
+```
+cd app
+npm run dist
+```
+
+builds the bundle and packages it with electron-builder into `app/release/`
+(git-ignored): on Windows a full installer (`Emission-Setup-<version>.exe`) and
+a portable single-file build (`Emission-Portable-<version>.exe`); on Linux an
+AppImage. `.github/workflows/release.yml` does the Windows build on GitHub when
+a `v*` tag is pushed (or when run by hand) and attaches both files to a draft
+release. Only an unpacked Linux package has been built from this config so far;
+the Windows targets and the workflow have not been run.
+
 ## 3D view
 
 The viewer opens in 3D: the component's actual Photon 2 model, with each
@@ -104,6 +119,27 @@ About a quarter of the bundled components show lights only, by design: vehicle
 lighting components have no model of their own, and some lightbars use models
 that ship in Steam Workshop addons rather than in either Photon repository. The
 viewer says which case applies.
+
+**Glow.** By default a light's glow comes from a real bloom: the lit shapes
+are captured on their own, blurred down and back up a chain of half-size copies
+and added over the frame (the same idea as Photon 2's experimental shader
+bloom), with over-bright colours running towards white. The "Glow" selector
+switches to "Photon sprites", which draws the flat glow sprites and small
+two-pass bloom of the game's default renderer instead.
+
+**Animated light textures.** A light whose Shape, Detail or per-state
+`DrawMaterial` / `BloomMaterial` is a `.vmt` with material proxies
+(`LinearRamp`, `Sine`, the arithmetic proxies, `TextureScroll`,
+`TextureTransform`) has those evaluated each frame, which is what scrolls the
+Federal Signal MB1's message board.
+
+**Ray-traced lighting (experimental).** Besides shadowed direct light, the
+mode now spreads its shadow rays over each emitter's area (soft shadows, full
+spread for the ten strongest lights), gathers one bounce of light off the model
+and the ground, and treats Projected elements as spot beams with the cone their
+field of view gives, so a rotating beacon sweeps a beam. It is heavy: every lit
+pixel fires many rays through the model, and it has only been run on a software
+renderer here, at low resolution.
 
 `npm run gen-asset-index` (with a Photon 2 checkout present) re-pins the commit
 and refreshes the file list after pulling upstream.

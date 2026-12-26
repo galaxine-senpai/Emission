@@ -75,6 +75,13 @@ const LAYER_FIELDS: Array<[keyof StateLayers, string]> = [
 	["bloom", "BloomColor"],
 ];
 
+function materialRef(v: unknown): string | undefined {
+	if (typeof v === "string") return v;
+	const o = v as any;
+	const n = o && typeof o === "object" ? (o.MaterialName ?? o.Name) : undefined;
+	return typeof n === "string" ? n : undefined;
+}
+
 function stateLayers(raw: RawState | undefined): StateLayers | undefined {
 	if (!raw) return undefined;
 	let out: StateLayers | undefined;
@@ -113,6 +120,8 @@ export function resolveState(
 		name,
 		color: representativeColor(raw),
 		layers: stateLayers(raw),
+		drawMaterial: materialRef(raw?.DrawMaterial),
+		bloomMaterial: materialRef(raw?.BloomMaterial),
 		intensity,
 		transitions: Boolean(raw?.IntensityTransitions),
 		gainFactor:

@@ -663,3 +663,13 @@ models/sentry/props/spotlightpar46_right_up.mdl
 models/sentry/props/spotlightpar46_right_up.vvd
 materials/photon/sprites/sprite_generic.vtf
 materials/sprites/emv/flare_secondary.vtf
+materials/photon/textures/mb1_arrow.vmt
+materials/photon/textures/mb1_arrow_r.vmt
+materials/photon/textures/mb1_back.vmt
+materials/photon/textures/mb1_keep.vmt
+materials/photon/textures/mb1_nypd.vmt
+materials/photon/textures/mb1_nypd_anim.vmt
+materials/photon/textures/mb1_police.vmt
+materials/photon/textures/mb1_police_anim.vmt
+materials/photon/textures/mb1_split.vmt
+materials/photon/textures/mb1_traffic.vmt

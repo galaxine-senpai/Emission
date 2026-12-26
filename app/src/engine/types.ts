@@ -101,6 +101,7 @@ export type RawSequenceValue =
 			IsRepeating?: boolean;
 			FrameDuration?: number;
 			VariableFrameDuration?: { Slow: number; Fast: number; Rate: number };
+			DriftInterval?: number;
 	  });
 
 // ===== Compiled runtime model =====
@@ -130,6 +131,10 @@ export interface ResolvedState {
 	name: string;
 	color: RGB;
 	layers?: StateLayers;
+	/** Mesh states may name their own textured materials (a matrix board's
+	 * message, for instance) in place of the element's plain glow. */
+	drawMaterial?: string;
+	bloomMaterial?: string;
 	intensity: number;
 	transitions: boolean;
 	gainFactor: number;
@@ -195,6 +200,9 @@ export interface CompiledSequence {
 	steps: number[]; // frame indices (0 = zero frame)
 	frameDuration?: number;
 	variableFrameDuration?: { slow: number; fast: number; rate: number };
+	/** `:SetDrift(interval)`: elements wander a step out of time with each
+	 * other. Average seconds between one element's picks. */
+	driftInterval?: number;
 	isRepeating: boolean;
 }
 

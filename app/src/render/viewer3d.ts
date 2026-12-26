@@ -20,7 +20,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { CompiledComponent, CompiledElement, ResolvedState } from "../engine/types";
 import { assetOrigin } from "../source/assets";
-import { loadMaterial, loadModel, loadTexture, placeholderMaterial, type LoadedModel } from "./sourceAssets";
+import { loadLightSurface, loadMaterial, loadModel, loadTexture, placeholderMaterial, type LightSurface, type LoadedModel } from "./sourceAssets";
 
 export type ModelStatus =
 	| { kind: "none" } // component has no model (vehicle-mounted lights)
@@ -157,6 +157,11 @@ interface LightMesh {
 	draw: THREE.MeshBasicMaterial;
 	source: THREE.MeshBasicMaterial;
 	bloom: THREE.MeshBasicMaterial;
+	/** Textured materials named by states (DrawMaterial / BloomMaterial),
+	 * loaded on first use; null = could not be loaded. */
+	surfaces: Map<string, LightSurface | null>;
+	currentDraw: string | undefined;
+	currentBloom: string | undefined;
 }
 
 interface SubSwap {
@@ -180,8 +185,10 @@ interface Built {
 	lights2d: Light2D[];
 	lightMeshes: LightMesh[];
 	modelMeshes: THREE.Mesh[];
+	/** Texture animations (material proxies) to advance each frame. */
+	animators: Set<(time: number) => void>;
 	/** Projected (beam) elements: only used as lights in ray-traced mode. */
-	projected: Array<{ index: number; node: THREE.Object3D }>;
+	projected: Array<{ index: number; node: THREE.Object3D; cone: number; power: number }>;
 	/** Ray-traced mode: the plane the light falls on, and which opaque meshes
 	 * the shadow geometry was last built from. */
 	ground: THREE.Mesh | null;
@@ -300,6 +307,17 @@ export class Viewer3D {
 		this.camera.updateProjectionMatrix();
 	}
 
+	private glowSprites = false;
+
+	/** How a light's glow is made: "bloom" spreads the lit shapes with a real
+	 * multi-scale bloom; "sprites" draws Photon's own glow sprites (flat
+	 * discs) with its classic small bloom. */
+	setGlowStyle(style: "bloom" | "sprites") {
+		this.glowSprites = style === "sprites";
+		this.bloom.mode = this.glowSprites ? "classic" : "chain";
+		this.onInvalidate();
+	}
+
 	/** Experimental: lit elements light the model and a ground plane, with
 	 * ray-traced shadows (see rayTrace.ts). */
 	setRayTracing(on: boolean) {
@@ -344,6 +362,15 @@ export class Viewer3D {
 			setRayTraced(this.groundMat!, on);
 		}
 		if (!on) return;
+		if (built.ground) {
+			built.ground.updateWorldMatrix(true, false);
+			const n = this.tmpF.set(0, 0, 1).transformDirection(built.ground.matrixWorld);
+			const c = built.ground.getWorldPosition(this.tmpV);
+			rtUniforms.rtGround.value.set(n.x, n.y, n.z, -n.dot(c));
+			rtUniforms.rtGroundCentre.value.set(c.x, c.y, c.z, (built.ground.geometry as THREE.CircleGeometry).parameters.radius);
+			const col = this.groundMat!.color;
+			rtUniforms.rtGroundAlbedo.value.set(col.r, col.g, col.b);
+		}
 
 		// Shadow casters: the opaque parts of the model, once their real
 		// materials are in. Rebuilt when that set changes.
@@ -357,13 +384,13 @@ export class Viewer3D {
 		}
 	}
 
-	private rtCandidates: Array<{ power: number; pos: THREE.Vector3; dir: THREE.Vector3; color: THREE.Vector3; directional: number; radius: number }> = [];
+	private rtCandidates: Array<{ power: number; pos: THREE.Vector3; dir: THREE.Vector3; color: THREE.Vector3; directional: number; radius: number; cone: number; near: number }> = [];
 	private rtUsed = 0;
 
-	private addRtLight(pos: THREE.Vector3, dir: THREE.Vector3, color: THREE.Color, gain: number, directional: number, radius: number) {
+	private addRtLight(pos: THREE.Vector3, dir: THREE.Vector3, color: THREE.Color, gain: number, directional: number, radius: number, cone = 0, near = 0) {
 		const power = Math.max(color.r, color.g, color.b) * gain;
 		if (power < 0.01) return;
-		const c = (this.rtCandidates[this.rtUsed] ??= { power: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), color: new THREE.Vector3(), directional: 1, radius: 1 });
+		const c = (this.rtCandidates[this.rtUsed] ??= { power: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), color: new THREE.Vector3(), directional: 1, radius: 1, cone: 0, near: 0 });
 		this.rtUsed++;
 		c.power = power;
 		c.pos.copy(pos);
@@ -371,6 +398,8 @@ export class Viewer3D {
 		c.color.set(color.r, color.g, color.b).multiplyScalar(gain);
 		c.directional = directional;
 		c.radius = radius;
+		c.cone = cone;
+		c.near = near;
 	}
 
 	/** Hand the strongest lights to the shader. */
@@ -381,7 +410,7 @@ export class Viewer3D {
 			rtUniforms.rtPos.value[i].copy(list[i].pos);
 			rtUniforms.rtDir.value[i].copy(list[i].dir);
 			rtUniforms.rtColor.value[i].copy(list[i].color);
-			rtUniforms.rtParams.value[i].set(list[i].directional, list[i].radius);
+			rtUniforms.rtParams.value[i].set(list[i].directional, list[i].radius, list[i].cone, list[i].near);
 		}
 		rtUniforms.rtCount.value = n;
 		this.rtUsed = 0;
@@ -483,28 +512,27 @@ export class Viewer3D {
 
 	private build(component: CompiledComponent, loaded: LoadedModel | null, extra = new Map<string, LoadedModel | null>()): Built {
 		const group = new THREE.Group();
-		const built: Built = { group, lights2d: [], lightMeshes: [], modelMeshes: [], projected: [], ground: null, shadowKey: "", subs: [], bones: [], bounds: new THREE.Box3(), ownedMaterials: [] };
+		const built: Built = { group, lights2d: [], lightMeshes: [], modelMeshes: [], animators: new Set(), projected: [], ground: null, shadowKey: "", subs: [], bones: [], bounds: new THREE.Box3(), ownedMaterials: [] };
 
 		// Bone nodes, in bind pose. Meshes hang under the bone that owns their
 		// vertices (rigidly), carrying that bone's pose-to-bone matrix, which
 		// is how the engine itself places a vertex: boneToWorld * poseToBone.
 		const boneNodes: THREE.Object3D[] = [];
 		const slotMeshes = new Map<number, THREE.Mesh[]>();
-		// A compiled model's vertices sit a quarter turn away from the entity
-		// that displays it: the root bone's idle animation carries the 90
-		// degree yaw studiomdl applies to every sequence. Element positions
-		// are entity-relative (hence light_2d.lua's matching Rotation), so the
-		// model, and its bones, go under that same turn.
+		// Bones are posed as the model's idle animation has them, which is
+		// where a non-static model's orientation relative to its entity lives
+		// (see SourceBone.animQuat). Element positions are entity-relative.
 		const modelGroup = new THREE.Group();
-		modelGroup.rotation.z = Math.PI / 2;
 		group.add(modelGroup);
 		if (loaded) {
 			const { model } = loaded;
 			for (const b of model.bones) {
 				const n = new THREE.Object3D();
 				n.name = b.name;
-				n.position.set(b.pos[0], b.pos[1], b.pos[2]);
-				n.quaternion.set(b.quat[0], b.quat[1], b.quat[2], b.quat[3]).normalize();
+				const pos = b.animPos ?? b.pos;
+				const quat = b.animQuat ?? b.quat;
+				n.position.set(pos[0], pos[1], pos[2]);
+				n.quaternion.set(quat[0], quat[1], quat[2], quat[3]).normalize();
 				boneNodes.push(n);
 			}
 			model.bones.forEach((b, i) => (b.parent >= 0 && boneNodes[b.parent] ? boneNodes[b.parent] : modelGroup).add(boneNodes[i]));
@@ -578,7 +606,12 @@ export class Viewer3D {
 				node.position.set(el.position.x, el.position.y, el.position.z);
 				node.quaternion.copy(angleQuat(el.angle.p, el.angle.y, el.angle.r));
 				parent.add(node);
-				built.projected.push({ index: el.index, node });
+				{
+					// The beam's cone, from the projected texture's field of view.
+					const fov = Math.max(Number(el.props.HorizontalFOV) || 90, Number(el.props.VerticalFOV) || 90);
+					const brightness = Number(el.props.Brightness) || 1;
+					built.projected.push({ index: el.index, node, cone: Math.cos((Math.min(170, fov) * Math.PI) / 360), power: Math.max(0.5, Math.min(4, brightness * 6)) });
+				}
 			} else if (el.templateGroup === "Sub" && loaded) this.buildSub(built, el, slotMeshes);
 			else if (el.templateGroup === "Bone") {
 				// light_bone.lua: `Bone` is a bone name, `BoneId` its index.
@@ -621,9 +654,11 @@ export class Viewer3D {
 	private build2D(built: Built, el: CompiledElement, parent: THREE.Object3D) {
 		const width = Math.abs(Number(el.props.Width) || 1);
 		const height = Math.abs(Number(el.props.Height) || 1);
-		const scale = Math.abs(Number(el.props.Scale) || 1);
+		const scale = typeof el.props.Scale === "number" ? Math.abs(el.props.Scale) : 1;
 		const bloomOffset = Number(el.props.ForwardBloomOffset) || 0;
 		const n = built.lights2d.length;
+		const signedWidth = (Number(el.props.Width) || 1) * (el.props.FlipHorizontal ? -1 : 1);
+		const signedHeight = (Number(el.props.Height) || 1) * (el.props.FlipVertical ? -1 : 1);
 
 		const holder = new THREE.Group();
 		holder.position.set(el.position.x, el.position.y, el.position.z);
@@ -656,7 +691,8 @@ export class Viewer3D {
 				toneMapped: false,
 			});
 			const mesh = new THREE.Mesh(this.quadGeo, mat);
-			mesh.scale.set(1, width, height);
+			// A negative Width / Height mirrors the texture, as DrawQuadEasy does.
+			mesh.scale.set(1, signedWidth, signedHeight);
 			mesh.renderOrder = order;
 			mesh.layers.set(layer);
 			holder.add(mesh);
@@ -664,9 +700,10 @@ export class Viewer3D {
 			return mat;
 		};
 		const whenLoaded = (name: string, apply: (t: THREE.Texture) => void) =>
-			this.loadLightTexture(name).then((t) => {
-				if (!t || this.built !== built) return;
-				apply(t);
+			loadLightSurface(name).then((surface) => {
+				if (!surface || this.built !== built) return;
+				apply(surface.texture);
+				if (surface.update) built.animators.add(surface.update);
 				this.onInvalidate();
 			});
 
@@ -746,14 +783,6 @@ export class Viewer3D {
 		});
 	}
 
-	/** A 2D light's Shape/Detail: a .png, or a .vmt naming a texture. */
-	private async loadLightTexture(name: string): Promise<THREE.Texture | null> {
-		const direct = await loadTexture(name);
-		if (direct) return direct.texture;
-		const mat = await loadMaterial(name);
-		return (mat as THREE.MeshBasicMaterial).map ?? null;
-	}
-
 	private buildMeshLight(built: Built, el: CompiledElement, parent: THREE.Object3D, component: CompiledComponent, loaded: LoadedModel | null, extra: Map<string, LoadedModel | null>) {
 		const own = typeof el.props.Model === "string" ? (el.props.Model as string).toLowerCase() : null;
 		const src = own && own !== component.model?.toLowerCase() ? extra.get(own) : loaded;
@@ -789,7 +818,7 @@ export class Viewer3D {
 		const draw = mk(0, 0.5, false);
 		const source = mk(LAYER_MESH_SRC, 0, false);
 		const bloom = mk(LAYER_BLOOM, 1, true);
-		built.lightMeshes.push({ index: el.index, meshes: [draw.mesh, source.mesh, bloom.mesh], draw: draw.mat, source: source.mat, bloom: bloom.mat });
+		built.lightMeshes.push({ index: el.index, meshes: [draw.mesh, source.mesh, bloom.mesh], draw: draw.mat, source: source.mat, bloom: bloom.mat, surfaces: new Map(), currentDraw: undefined, currentBloom: undefined });
 	}
 
 	private buildSub(built: Built, el: CompiledElement, slotMeshes: Map<number, THREE.Mesh[]>) {
@@ -850,6 +879,40 @@ export class Viewer3D {
 
 	// ---- per-frame ----------------------------------------------------------
 
+	/** Point a mesh light's materials at the textures its current state names
+	 * (or back at the plain glow). Loads them the first time they are asked for. */
+	private applyMeshSurface(built: Built, l: LightMesh, drawName: string | undefined, bloomName: string | undefined) {
+		const resolve = (name: string | undefined): LightSurface | null | undefined => {
+			if (!name) return null;
+			if (!l.surfaces.has(name)) {
+				l.surfaces.set(name, null);
+				loadLightSurface(name).then((surface) => {
+					if (this.built !== built) return;
+					l.surfaces.set(name, surface);
+					if (surface?.update) built.animators.add(surface.update);
+					l.currentDraw = l.currentBloom = "\u0000"; // re-apply
+					this.onInvalidate();
+				});
+			}
+			return l.surfaces.get(name);
+		};
+		const set = (mats: THREE.MeshBasicMaterial[], surface: LightSurface | null | undefined) => {
+			for (const m of mats) {
+				m.map = surface?.texture ?? null;
+				m.alphaTest = surface?.alphaTest ? 0.5 : 0;
+				m.needsUpdate = true;
+			}
+		};
+		if (drawName !== l.currentDraw) {
+			l.currentDraw = drawName;
+			set([l.draw, l.source], resolve(drawName));
+		}
+		if (bloomName !== l.currentBloom) {
+			l.currentBloom = bloomName;
+			set([l.bloom], resolve(bloomName));
+		}
+	}
+
 	/** Set `target` to a state layer's colour at `intensity`, plus `white` on
 	 * every channel, clamped the way an 8-bit vertex colour is. */
 	private setLayer(target: THREE.Color, pair: BlendPair | undefined, intensity: number, white = 0, gain = 1) {
@@ -869,10 +932,12 @@ export class Viewer3D {
 		this.setLayer(sprite.material.color, pair, intensity, 0, alpha);
 	}
 
-	draw(states: Record<number, ResolvedState>, boneAngles: Record<number, number>) {
+	/** `time` is the playback clock in seconds; it drives animated textures. */
+	draw(states: Record<number, ResolvedState>, boneAngles: Record<number, number>, time = 0) {
 		this.controls.update();
 		const built = this.built;
 		if (built) {
+			for (const animate of built.animators) animate(time);
 			for (const b of built.bones) {
 				// light_bone.lua: angle[Axis] = -Value, via ManipulateBoneAngles.
 				const v = -(boneAngles[b.index] ?? 0);
@@ -919,6 +984,12 @@ export class Viewer3D {
 				l.bloom.color.copy(l.shape.color);
 
 				if (!l.subOuter) continue;
+				if (!this.glowSprites) {
+					l.subOuter.visible = l.subMid!.visible = l.addWide!.visible = l.addFlare!.visible = false;
+					for (const sp of l.matrixSub) sp.visible = false;
+					for (const sp of l.matrixAdd) sp.visible = false;
+					continue;
+				}
 				const subDot = Math.pow(viewDot, 1.2) * 0.9;
 				const addDot = Math.pow(viewDot, 1.5) * 1.3;
 				const k = l.scale * i;
@@ -936,6 +1007,7 @@ export class Viewer3D {
 				const on = i > 0.004 && !!s?.layers;
 				for (const m of l.meshes) m.visible = on;
 				if (!on) continue;
+				this.applyMeshSurface(built, l, s.drawMaterial, s.bloomMaterial);
 				this.setLayer(l.draw.color, s.layers!.draw, i, MESH_WHITE * i);
 				l.source.color.copy(l.draw.color);
 				l.draw.opacity = l.source.opacity = i;
@@ -956,7 +1028,7 @@ export class Viewer3D {
 					this.tmpCol.setRGB(s.color.r / 255, s.color.g / 255, s.color.b / 255, THREE.SRGBColorSpace).multiplyScalar(Math.min(1, s.intensity));
 					p.node.getWorldPosition(this.tmpV);
 					this.tmpF.set(1, 0, 0).transformDirection(p.node.matrixWorld);
-					this.addRtLight(this.tmpV, this.tmpF, this.tmpCol, RT_POWER * 6, 5, 1.5);
+					this.addRtLight(this.tmpV, this.tmpF, this.tmpCol, RT_POWER * 14 * p.power, 0, 1.2, p.cone, 3.5);
 				}
 				this.commitRtLights();
 			}

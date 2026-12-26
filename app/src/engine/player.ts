@@ -289,68 +289,10 @@ export class ComponentPlayer {
 				: Math.min(rawIndex, stepCount - 1);
 			const frameNum = sequence.steps[cursor] ?? 0;
 			const frame = seg.frames[frameNum] ?? seg.frames[0];
-			if (sequence.driftInterval) {
-				const stepAt = (raw: number) => {
-					const c = sequence.isRepeating ? (((raw + phaseOffset) % stepCount) + stepCount) % stepCount : Math.min(raw, stepCount - 1);
-					return (seg.frames[sequence.steps[c] ?? 0] ?? seg.frames[0])?.assignments ?? {};
-				};
-				const stepSec = sequence.variableFrameDuration ? sequence.variableFrameDuration.fast : (sequence.frameDuration ?? seg.frameDuration) || FALLBACK_FRAME_DURATION;
-				return { priority, order: act.order ?? 0, assignments: this.driftedAssignments(seg.name, act, sequence.driftInterval, stepSec, rawIndex, stepAt) };
-			}
 			return { priority, order: act.order ?? 0, assignments: frame?.assignments ?? {} };
 		}
 		if (seg.off === "PASS") return null; // idle + PASS: defers entirely, contributes nothing
 		return { priority, order: 0, assignments: seg.frames[0]?.assignments ?? {} };
-	}
-
-	private drift: Record<string, { since: number; sequence: string | null; raw: number; late: Record<string, boolean>; seed: number }> = {};
-
-	/** Port of Sequence:ApplyDriftingFrame (`:SetDrift`). Every element
-	 * starts in step. At each new step, an element whose state is the same in
-	 * this step and the one before may (with chance stepDuration / interval)
-	 * re-pick whether it plays on time or one step late -- so it only ever
-	 * changes while that makes no visible jump, and never skips a flash.
-	 * The picks come from a seeded generator so a preview is repeatable. */
-	private driftedAssignments(
-		segName: string,
-		act: Activation,
-		interval: number,
-		stepSec: number,
-		rawIndex: number,
-		stepAt: (raw: number) => Record<number, string>,
-	): Record<number, string> {
-		let d = this.drift[segName];
-		if (!d || d.since !== act.since || d.sequence !== act.sequenceName || rawIndex < d.raw) {
-			let seed = 2166136261;
-			for (const ch of segName + "/" + act.sequenceName) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
-			d = this.drift[segName] = { since: act.since, sequence: act.sequenceName, raw: 0, late: {}, seed: seed >>> 0 };
-		}
-		const random = () => {
-			let t = (d.seed = (d.seed + 0x6d2b79f5) >>> 0);
-			t = Math.imul(t ^ (t >>> 15), t | 1);
-			t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-		};
-		const chance = stepSec / interval;
-		// Catch up one step at a time (bounded, for a long pause or a seek).
-		if (rawIndex - d.raw > 4000) d.raw = rawIndex - 4000;
-		while (d.raw < rawIndex) {
-			d.raw++;
-			const active = stepAt(d.raw);
-			const before = stepAt(d.raw - 1);
-			for (const el of Object.keys(active)) {
-				if (active[el as unknown as number] === before[el as unknown as number] && random() < chance) d.late[el] = random() < 0.5;
-			}
-		}
-		const active = stepAt(rawIndex);
-		if (rawIndex === 0) return active;
-		const before = stepAt(rawIndex - 1);
-		const out: Record<number, string> = {};
-		for (const el of Object.keys(active)) {
-			const i = el as unknown as number;
-			out[i] = d.late[el] ? (before[i] ?? active[i]) : active[i];
-		}
-		return out;
 	}
 
 	/** Frame index for a sequence whose FrameDuration oscillates (Photon2's

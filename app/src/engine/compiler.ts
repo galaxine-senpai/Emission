@@ -509,7 +509,6 @@ export function compileComponent(rawInput: RawComponent, opts: CompileOptions = 
 				steps: [...arr],
 				frameDuration: typeof arr.FrameDuration === "number" ? arr.FrameDuration : undefined,
 				variableFrameDuration: normalizeVariableFrameDuration(arr.VariableFrameDuration),
-				driftInterval: typeof arr.DriftInterval === "number" && arr.DriftInterval > 0 ? arr.DriftInterval : undefined,
 				isRepeating: arr.IsRepeating === undefined ? true : Boolean(arr.IsRepeating),
 			};
 		}

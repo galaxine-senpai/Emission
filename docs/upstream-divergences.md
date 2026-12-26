@@ -7,19 +7,6 @@ it is recorded here.
 
 ## Deliberate divergences from Photon 2
 
-**Ahead of the released addon: `SequenceBuilder:SetDrift()`.** The sequence
-builder shim and the player implement `:SetDrift( interval )` as written on
-Photon 2's unreleased `photon-v2.2` branch (`sh_sequence_builder.lua`,
-`Sequence:ApplyDriftingFrame` in `meta/sequence.lua`, commit `2c9039c`): each
-element may, while its state is the same in the current step and the one
-before, re-pick whether it plays on time or one step late. It is not in the
-`main` commit the rest of the app is pinned to and may change before release.
-The one difference is that the picks come from a generator seeded by the
-segment and sequence names, so a preview repeats exactly; the game uses
-`math.random`. The only bundled component that uses it is
-`emission_showcase_legacy_48.lua`, which is this project's own file (a pattern
-for the stock Whelen Legacy 48"), not part of the Photon 2 library.
-
 None affecting simulation output at present. `app/src/engine/player.ts` resolves
 `COMPONENT.VirtualOutputs` exactly like Photon 2's `Component:ApplyModeUpdate`
 (`photon-v2-src/lua/photon-v2/meta/lighting_component.lua:620-638`): mode entries

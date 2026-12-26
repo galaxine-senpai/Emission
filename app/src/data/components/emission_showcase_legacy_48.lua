@@ -3,9 +3,7 @@ local COMPONENT = Photon2.LibraryComponent()
 local sequence = Photon2.SequenceBuilder.New
 
 -- A showcase written for Emission (not part of the Photon 2 library): the stock Whelen Legacy 48"
--- programmed the way a municipal police department might order it, using the sequence builder's
--- :SetDrift() so the lightheads wander slightly out of step with each other, as free-running
--- flashers on a real bar do.
+-- programmed the way a municipal police department might order it.
 --
 --   MODE1  Rear warning for a traffic stop: slow alternating double flash to the rear only,
 --          with the front corners on low steady-burn.
@@ -39,16 +37,13 @@ COMPONENT.Segments = {
 			-- About 75 double flashes a minute per side.
 			["CODE1"] = sequence()
 				:Add( 5, 5, 0, 5, 5, 0, 0, 0, 0, 0 )
-				:Add( 6, 6, 0, 6, 6, 0, 0, 0, 0, 0 )
-				:SetDrift( 4 ),
+				:Add( 6, 6, 0, 6, 6, 0, 0, 0, 0, 0 ),
 			["CODE2"] = sequence()
 				:Add( 1, 1, 1, 0, 1, 1, 1, 0, 0, 0 )
-				:Add( 2, 2, 2, 0, 2, 2, 2, 0, 0, 0 )
-				:SetDrift( 3 ),
+				:Add( 2, 2, 2, 0, 2, 2, 2, 0, 0, 0 ),
 			["CODE3"] = sequence()
 				:Add( 3, 3, 0, 3, 3, 0, 3, 3, 0, 3, 3, 0, 0 )
-				:Add( 4, 4, 0, 4, 4, 0, 4, 4, 0, 4, 4, 0, 0 )
-				:SetDrift( 2 ),
+				:Add( 4, 4, 0, 4, 4, 0, 4, 4, 0, 4, 4, 0, 0 ),
 		}
 	},
 	Dept_White = {
@@ -60,8 +55,7 @@ COMPONENT.Segments = {
 		Sequences = {
 			["FLASH"] = sequence()
 				:Add( 1, 0, 1, 0, 1, 0, 0, 0 )
-				:Add( 2, 0, 2, 0, 2, 0, 0, 0 )
-				:SetDrift( 2 ),
+				:Add( 2, 0, 2, 0, 2, 0, 0, 0 ),
 		}
 	},
 	Dept_Cruise = {

@@ -418,6 +418,14 @@ export class ComponentPlayer {
 		return out;
 	}
 
+	/** Current rotation (degrees) of every "Bone" element, keyed by element
+	 * index, as of the last getElementStates() call. */
+	getBoneAngles(): Record<number, number> {
+		const out: Record<number, number> = {};
+		for (const [k, rt] of Object.entries(this.boneRuntime)) out[Number(k)] = rt.angle;
+		return out;
+	}
+
 	/** Advances every "Bone" element's rotation (continuous Rotate, back-
 	 * and-forth Sweep, or move-to-angle Fixed -- see BoneStateDef) and
 	 * returns each one's current AngleOutput state name (from its active

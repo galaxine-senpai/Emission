@@ -155,7 +155,13 @@ export interface CompiledElement {
 	/** Only populated for "Bone" elements -- their states describe motion,
 	 * not color, so they're compiled separately from `states`. */
 	boneStates?: Record<string, BoneStateDef>;
-	isVisual: boolean; // true for renderable (2D/Mesh/Projected) elements
+	isVisual: boolean; // true for elements the 2D schematic can place (2D/Mesh/Projected, not bone-parented)
+	/** Mesh elements: the model material name whose mesh this element lights,
+	 * and which mesh with that material (1-based). */
+	meshName?: string;
+	meshSubIndex?: number;
+	/** Sub elements: state name -> material path swapped onto `Indexes`. */
+	subMaterials?: Record<string, string>;
 }
 
 export interface CompiledFrame {
@@ -255,4 +261,5 @@ export const STANDARD_CHANNELS: Record<string, string[]> = {
 	"Vehicle.Brake": ["BRAKE"],
 	"Vehicle.Signal": ["LEFT", "RIGHT", "HAZARD"],
 	"Vehicle.Transmission": ["PARK", "DRIVE", "REVERSE"],
+	"Vehicle.Engine": ["ON"],
 };

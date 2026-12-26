@@ -1,18 +1,20 @@
-# P2 Lightbar Sim
+# Emission
 
 > [!WARNING]
 > This was <ins>***100% vibecoded***</ins> with ***moderate human overview***, this was and is a test of claude code to see the quality of work it can output. If any of this breaks just sumbit an issue and I will look into it.
 
-A tool for inspecting, simulating, and editing Photon 2 lightbar components, and
-exporting them back to Photon 2 `.lua` files.
+A tool for inspecting, simulating, and editing Photon 2 lightbar components —
+on their real 3D models — and exporting them back to Photon 2 `.lua` files.
+(Formerly "P2 Lightbar Sim".)
 
 Photon 2 (<https://github.com/photonle/Photon-v2>) is a Garry's Mod
 emergency-lighting addon whose lightbars ("components") are declarative `.lua`
 files. This tool runs that lighting logic outside the game and writes the same
 format back out. It is not a Garry's Mod addon and is not affiliated with the
 Photon Lighting Group. Only the upstream Lua component sources are bundled — no
-models, materials, or sounds — so the viewer draws stylized 2D glow shapes
-rather than reproducing in-game rendering.
+models, materials, or sounds. The 3D view reads a component's model and
+textures straight from the Photon 2 repository when you ask for it (see
+[3D view](#3d-view)); the 2D schematic needs nothing but the Lua.
 
 ## Requirements
 
@@ -45,6 +47,37 @@ hashes of the bundled component sources) and runs `scripts/check-html-sinks.mjs`
 which fails the build on any `innerHTML` sink that interpolates an unescaped
 value. The result is a static bundle in `app/dist/` (git-ignored) with no
 server component; `npm run preview` serves it locally.
+
+## 3D view
+
+The viewer opens in 3D: the component's actual Photon 2 model, with each
+element placed and driven the way the game does it — `2D` lights as quads at
+their authored position and angle using their real `Shape`/`Detail` textures,
+`Mesh` lights as tinted model meshes, `Sub` elements as material swaps, and
+`Bone` elements rotating the model's bones (so a rotating beacon rotates).
+Drag to orbit, scroll to zoom, right-drag to pan; **Reset view** re-frames.
+**Schematic** switches to the flat 2D view.
+
+Photon 2's models and textures are **not** in this repository or in the built
+app. Its license covers Lua only; the art belongs to Photon and to third-party
+authors (see `app/PHOTON2_LICENSE.txt`). They are loaded from one of:
+
+- **GitHub, on request.** The first time a model is needed the viewer asks.
+  If you allow it, the files that component uses (typically a model plus a few
+  textures) are downloaded from `github.com/photonle/Photon-v2`, pinned to the
+  commit recorded in `app/src/data/assetIndex.json`, and kept in the browser's
+  cache. Decline and you get the lights alone, floating in place.
+- **A local checkout, in development.** If `photon-v2-src/` (git-ignored)
+  holds a clone of Photon 2, `npm run dev` serves models from it directly: no
+  network, no prompt. `P2_SRC=/path/to/Photon-v2` points it elsewhere.
+
+About a quarter of the bundled components show lights only, by design: vehicle
+lighting components have no model of their own, and some lightbars use models
+that ship in Steam Workshop addons rather than in the Photon 2 repository. The
+viewer says which case applies.
+
+`npm run gen-asset-index` (with a Photon 2 checkout present) re-pins the commit
+and refreshes the file list after pulling upstream.
 
 ## Component updates
 
@@ -81,7 +114,8 @@ access and are the natural first target if a suite is added.
 | --- | --- |
 | `app/src/engine/` | Compile model and playback: inheritance, `StateMap`/`Frames` parsing, `Features`, `Patterns`/`Inputs` resolution, the runtime player. |
 | `app/src/lua/` | In-browser Lua VM (fengari) and the GMod/Photon 2 shim. `sequence_builder.lua` and `default_light_states.lua` are copied verbatim from upstream. |
-| `app/src/render/` | Canvas viewer. |
+| `app/src/render/` | The 3D viewer (three.js) and the 2D schematic canvas. |
+| `app/src/source/` | Readers for Source engine assets — `.mdl`/`.vvd`/`.vtx` models, `.vtf` textures, `.vmt` materials — and the on-demand asset fetcher. Pure functions, no DOM. |
 | `app/src/ui/` | Pattern editor, code editor, and export panels. |
 | `app/src/data/components/` | Bundled Photon 2 component sources (MIT; see `app/PHOTON2_LICENSE.txt`). |
 | `docs/` | Notes on where this tool diverges from Photon 2, and upstream bugs found along the way. |
@@ -101,14 +135,17 @@ Photon 2 Lua.
 
 ## Limitations
 
-- The viewer is a 2D schematic. Element positions and sizes come from the real
-  data; the visual style does not.
-- Bone-parented mesh and lens pieces are not drawn — their position depends on a
-  3D bone transform this tool does not track. A rotating beacon's fixed elements
-  still render, and a proxy-coloured element driven by a rotor draws a projected
-  cone of light that sweeps with the rotor's angle.
-- `Sound`, `Pose`, `Sequence`, `Sub`, and `Virtual` element types load and
-  export but are not simulated.
+- The 3D view is an approximation of Photon 2's renderer, not a port of it.
+  Geometry, textures, light placement and timing are real; shading is three.js'
+  (no Source phong/rim/envmap model), each light uses one representative colour
+  per state rather than the game's separate fill/glow/detail colours, and glow
+  size and bloom are tuned by eye.
+- Models render with their default body groups and skin. `RequiredBodyGroups`,
+  `SubMaterials` and per-vehicle equipment options are not applied.
+- `Projected` and `DynamicLight` elements cast no light onto anything.
+- The 2D schematic cannot place bone-parented elements; use the 3D view.
+- `Sound`, `Pose`, `Sequence`, and `Virtual` element types load and export but
+  are not simulated.
 - Vehicle-level assembly (multi-component profiles, siren tone sets, equipment
   variants) is out of scope; the tool works on one component at a time.
 - Degree phasing on sequence references (`"SEQ:deg"`) is simulated but has no
@@ -118,4 +155,6 @@ Photon 2 Lua.
 
 The bundled Lua under `app/src/data/components/` is copied from the upstream
 Photon 2 repository and is MIT-licensed (`app/PHOTON2_LICENSE.txt`). That license
-covers Lua code only, not art assets, which is why none are included.
+covers Lua code only, not art assets, which is why none are included: the 3D
+view fetches them from Photon 2's own repository at view time and never
+redistributes them. `app/src/data/assetIndex.json` lists file names only.

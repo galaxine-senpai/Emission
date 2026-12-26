@@ -1,5 +1,5 @@
 {
-  "name": "app",
+  "name": "emission",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -12,9 +12,11 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "start": "electron . --prod",
-    "gen-manifest": "node scripts/gen-bundled-manifest.mjs"
+    "gen-manifest": "node scripts/gen-bundled-manifest.mjs",
+    "gen-asset-index": "node scripts/gen-asset-index.mjs"
   },
   "devDependencies": {
+    "@types/three": "^0.188.0",
     "concurrently": "^10.0.5",
     "electron": "^44.1.1",
     "typescript": "~6.0.2",
@@ -22,6 +24,7 @@
   },
   "dependencies": {
     "fengari": "^0.1.5",
-    "fengari-interop": "^0.1.4"
+    "fengari-interop": "^0.1.4",
+    "three": "^0.188.0"
   }
 }

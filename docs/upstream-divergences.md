@@ -45,24 +45,37 @@ fails to parse or compile is rejected and the previous version kept; and the
 bundled snapshot remains the cold-start source of truth and the fallback for
 every failure (offline, rate-limited, blocked, corrupt response).
 
+## Trust model: loading models from GitHub
+
+The 3D view can download Photon 2's models and textures (see the README's
+"3D view" section). That is a second, separate opt-in:
+
+- **What is fetched.** Binary `.mdl` / `.vvd` / `.vtx` / `.vtf` files and text
+  `.vmt` / `.png` files, only from `raw.githubusercontent.com/photonle/Photon-v2`
+  at the single commit recorded in `app/src/data/assetIndex.json`, and only
+  paths that appear in that index. A component file cannot make the app request
+  anything else: a `Model` or material name that is not in the index is never
+  requested. Pinning to a commit (rather than `main`) means a later compromise
+  of the upstream branch does not change what an existing build downloads.
+- **What is done with it.** The bytes go to the readers in `app/src/source/`,
+  which bounds-check every offset and produce typed arrays, and from there to
+  WebGL. Nothing fetched is executed. A file that does not parse is dropped and
+  the component shows lights only.
+- **Why not bundle them.** They are not MIT-licensed, and many are third-party
+  work used by Photon under their authors' terms. Shipping them here would be
+  redistribution; pointing the user's browser at Photon's own repository is not.
+
 ## Probable Photon 2 defects observed
 
-### `Vehicle.AutomaticLighting` `PARKING` mode is unreachable
+### `Vehicle.AutomaticLighting` `PARKING` mode was unreachable (fixed upstream)
 
-Full analysis: [`upstream-automatic-lighting-parking.md`](./upstream-automatic-lighting-parking.md).
+`Photon2.ComponentBuilder.SetupAutomaticVehicleLighting`
+(`lua/photon-v2/sh_component_builder.lua`) used to list the `HEADLIGHTS` mode
+before `PARKING`, with `HEADLIGHTS`'s conditions a strict subset of
+`PARKING`'s. Because `ApplyModeUpdate` takes the first satisfied entry,
+`PARKING` could never be selected.
 
-Summary: `Photon2.ComponentBuilder.SetupAutomaticVehicleLighting`
-(`photon-v2-src/lua/photon-v2/sh_component_builder.lua:87-113`) lists the
-`HEADLIGHTS` mode before `PARKING`, and `HEADLIGHTS`'s conditions
-(`Vehicle.Ambient=DARK`, `Vehicle.Lights=AUTO`) are a strict subset of
-`PARKING`'s (those two plus `Vehicle.Engine=ON`, `Vehicle.Transmission=PARK`).
-Because `ApplyModeUpdate` takes the first satisfied entry and stops, any state
-that would satisfy `PARKING` has already matched `HEADLIGHTS`. `PARKING` can
-therefore never be selected in game, for any component using the
-`AutomaticHeadlights` feature.
-
-Confidence that it is unreachable: high. Confidence that it is unintended rather
-than a simplification: moderate (a commented-out transmission condition on
-`HEADLIGHTS` suggests it is unfinished). Not reported upstream yet — see the
-analysis doc for what still needs checking before filing (our `photon-v2-src/`
-checkout is shallow and a few weeks behind).
+Upstream reordered the two entries (`PARKING` first) in December 2026. This
+tool's `applyFeatures` in `app/src/engine/compiler.ts` follows the new order as
+of Photon 2 commit `6d9ef86`, and the dashboard now exposes `Vehicle.Engine`
+so the mode can be reached.

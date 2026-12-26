@@ -4,8 +4,8 @@ import type { CompiledComponent, RawComponent } from "../engine/types";
 
 // Bundled, unmodified Photon2 component library files (Lua source, MIT
 // licensed -- see PHOTON2_LICENSE.txt). Textures/models are intentionally
-// NOT bundled (not MIT-licensed); the simulator renders stylized glow
-// shapes instead of real materials.
+// NOT bundled (not MIT-licensed); the 3D view reads them from the Photon 2
+// repository on demand instead (see source/assets.ts).
 const componentModules = import.meta.glob("./components/*.lua", {
 	query: "?raw",
 	import: "default",
@@ -43,7 +43,7 @@ export interface LibraryEntry {
 }
 
 /** Pseudo-category for the filter UI. */
-export const UNSUPPORTED_CATEGORY = "Unsupported";
+export const UNSUPPORTED_CATEGORY = "No schematic";
 
 const titleRe = /COMPONENT\.Title\s*=\s*(?:\[\[([\s\S]*?)\]\]|"([^"]*)"|'([^']*)')/;
 const nameRe = /COMPONENT\.Name\s*=\s*(?:\[\[([\s\S]*?)\]\]|"([^"]*)"|'([^']*)')/;

@@ -17,8 +17,19 @@ models and textures those components use from the Photon repositories (see
 
 ## Requirements
 
-Node.js 20 or newer, and npm. A lockfile (`app/package-lock.json`) is committed;
-use `npm ci` for a reproducible install.
+Node.js 20 or newer and npm, plus a stable Rust toolchain (<https://rustup.rs>)
+for the desktop window. A lockfile (`app/package-lock.json`) is committed; use
+`npm ci` for a reproducible install. The window is a
+[Tauri](https://tauri.app) shell, which uses the operating system's own web
+view instead of shipping a browser: WebView2 on Windows (part of Windows 10
+and 11), WebKitGTK on Linux. Building on Linux needs its development
+packages; on Debian/Ubuntu:
+
+```
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+```
+
+Only `npm run dev:web` and `npm run build` work without Rust.
 
 ## Run
 
@@ -28,10 +39,11 @@ npm install
 npm run dev
 ```
 
-`npm run dev` starts the Vite dev server and opens the app in an Electron
-window, with hot reload. `npm run dev:web` runs the dev server on its own for
-use in a browser at `http://localhost:5173`. After `npm run build`, `npm start`
-opens the built bundle in the Electron window without a dev server.
+`npm run dev` starts the Vite dev server and opens the app in a desktop
+window, with hot reload (the first run compiles the Rust shell, which takes a
+few minutes). `npm run dev:web` runs the dev server on its own for use in a
+browser at `http://localhost:5173`. `npm start` builds the bundle and opens it
+in the desktop window without a dev server.
 
 ## Build
 
@@ -54,13 +66,19 @@ cd app
 npm run dist
 ```
 
-builds the bundle and packages it with electron-builder into `app/release/`
-(git-ignored): on Windows a full installer (`Emission-Setup-<version>.exe`) and
-a portable single-file build (`Emission-Portable-<version>.exe`); on Linux an
-AppImage. `.github/workflows/release.yml` does the Windows build on GitHub when
-a `v*` tag is pushed (or when run by hand) and attaches both files to a draft
-release. Only an unpacked Linux package has been built from this config so far;
-the Windows targets and the workflow have not been run.
+builds the bundle, compiles the shell with the bundle embedded in it, and
+packages it into `app/src-tauri/target/release/bundle/` (git-ignored): on
+Windows an installer (`nsis/Emission_<version>_x64-setup.exe`); on Linux a
+`.deb` that depends on the system's WebKitGTK. The executable itself
+(`app/src-tauri/target/release/emission[.exe]`) is self-contained and serves
+as the portable build. `.github/workflows/release.yml` does the Windows build
+on GitHub when a `v*` tag is pushed (or when run by hand) and attaches the
+installer and the portable executable to a draft release.
+
+The Linux `.deb` built from this config is about 32 MB, nearly all of it the
+bundled models and textures. An AppImage (`npm run tauri -- build --bundles
+appimage`) also works but carries its own copy of WebKitGTK and comes to about
+108 MB. The Windows targets and the workflow have not been run.
 
 ## 3D view
 
@@ -88,7 +106,7 @@ elements actually light the model and a ground plane: every lit pixel fires a
 shadow ray per nearby light through a BVH of the model's opaque geometry
 (`app/src/render/rayTrace.ts`). Rotating beacons use their `Projected` beam
 elements, so the beam sweeps. It needs a real GPU; the label beside the
-checkbox shows which one the browser is using. Limits: up to 32 lights at
+checkbox shows which one the web view is using. Limits: up to 32 lights at
 once, hard shadows, no bounced light, and shadow geometry is taken in the
 model's rest pose (rotating parts cast shadows as if stationary).
 
@@ -183,6 +201,7 @@ access and are the natural first target if a suite is added.
 | `app/src/render/` | The 3D viewer (three.js) and the 2D schematic canvas. |
 | `app/src/source/` | Readers for Source engine assets — `.mdl`/`.vvd`/`.vtx` models, `.vtf` textures, `.vmt` materials — and the on-demand asset fetcher. Pure functions, no DOM. |
 | `app/src/ui/` | Pattern editor, code editor, and export panels. |
+| `app/src-tauri/` | The desktop shell (Rust, Tauri): one window around the web app, with outside links sent to the system browser. |
 | `app/src/data/components/` | Bundled Photon 2 component sources (MIT; see `app/PHOTON2_LICENSE.txt`). |
 | `docs/` | Notes on where this tool diverges from Photon 2, and upstream bugs found along the way. |
 | `photon-v2-src/`, `photon-v2-wiki/` | Local checkouts of the upstream repo and wiki, for reference. Git-ignored; independent clones, not part of this project. |

@@ -1,0 +1,27 @@
+[package]
+name = "emission"
+version = "0.1.0"
+description = "Emission: a viewer for Photon 2 lighting patterns"
+authors = ["Emission contributors"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+
+[features]
+# Serve the built bundle from inside the binary instead of the dev server.
+# The Tauri CLI turns this on for `tauri build`; `npm start` passes it by hand.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+# The shell does almost nothing at run time, so build it for size.
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

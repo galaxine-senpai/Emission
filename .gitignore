@@ -27,4 +27,5 @@ Thumbs.db
 # Vendored upstream checkouts kept locally for reference only — not part of
 # this project and each carries its own .git history. See README.
 /photon-v2-src/
+/photon-v1-src/
 /photon-v2-wiki/

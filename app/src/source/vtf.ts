@@ -95,9 +95,10 @@ function decodeDxt(src: Uint8Array, w: number, h: number, kind: 1 | 3 | 5, out: 
 	}
 }
 
-/** Decode the largest mip whose longer side is <= maxSize (or the smallest
- * available if none is). */
-export function decodeVtf(buf: ArrayBuffer, maxSize = 1024): DecodedTexture {
+/** Where the largest mip whose longer side is <= maxSize (or the smallest
+ * available if none is) sits in the file. `start..end` covers every frame and
+ * face of that mip; the first image is the first `size` bytes. */
+export function vtfMipRange(buf: ArrayBuffer, maxSize = 1024) {
 	const dv = new DataView(buf);
 	if (dv.byteLength < 64 || dv.getUint32(0, true) !== 0x00465456) throw new Error("not a VTF file");
 	const headerSize = dv.getUint32(12, true);
@@ -107,9 +108,7 @@ export function decodeVtf(buf: ArrayBuffer, maxSize = 1024): DecodedTexture {
 	const frames = Math.max(1, dv.getUint16(24, true));
 	const format = dv.getInt32(52, true);
 	const mipCount = Math.max(1, dv.getUint8(56));
-	const minor = dv.getUint32(8, true);
-	const faces = flags & 0x4000 ? (minor < 5 && dv.getUint16(26, true) === 0xffff ? 6 : minor < 1 ? 6 : 6) : 1;
-	void headerSize;
+	const faces = flags & 0x4000 ? 6 : 1;
 
 	let mip = 0;
 	while (mip < mipCount - 1 && Math.max(width >> mip, height >> mip) > maxSize) mip++;
@@ -123,6 +122,11 @@ export function decodeVtf(buf: ArrayBuffer, maxSize = 1024): DecodedTexture {
 	const size = mipBytes(format, w, h);
 	const start = end - size * frames * faces;
 	if (start < 0) throw new Error("VTF truncated");
+	return { headerSize, format, mip, w, h, size, start, end };
+}
+
+export function decodeVtf(buf: ArrayBuffer, maxSize = 1024): DecodedTexture {
+	const { format, w, h, size, start } = vtfMipRange(buf, maxSize);
 	const src = new Uint8Array(buf, start, size);
 	const out = new Uint8Array(w * h * 4);
 	let hasAlpha = false;

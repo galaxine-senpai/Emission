@@ -29,7 +29,7 @@ app.innerHTML = `
   <div class="topbar">
     <h1>Emission</h1>
     <span class="attribution">Unofficial fan tool &middot; patterns are read from the real
-      <a href="https://github.com/photonle/Photon-v2" target="_blank" rel="noopener">Photon 2</a> component library (MIT) &middot; 3D models are loaded from the Photon 2 repository, not bundled &middot; not affiliated with Photon Lighting Group</span>
+      <a href="https://github.com/photonle/Photon-v2" target="_blank" rel="noopener">Photon 2</a> component library (MIT) &middot; 3D models and textures &copy; Photon and their respective authors, from the <a href="https://github.com/photonle/Photon-v2" target="_blank" rel="noopener">Photon 2</a> and <a href="https://github.com/photonle/Photon" target="_blank" rel="noopener">Photon 1</a> repositories &middot; not affiliated with Photon Lighting Group</span>
   </div>
   <div class="layout">
     <div class="panel" id="library-panel">
@@ -63,7 +63,7 @@ app.innerHTML = `
         <div id="model-status" hidden></div>
         <div id="model-consent" hidden>
           <strong>Show the real 3D model?</strong>
-          <p>Models and textures are not bundled with Emission. Allowing this downloads the files each lightbar needs from the Photon 2 repository on GitHub and keeps them in this browser's cache.</p>
+          <p>This component's model is not one of those shipped with Emission. Allowing this downloads the files it needs from the Photon 2 repository on GitHub and keeps them in this browser's cache.</p>
           <div class="row">
             <button id="consent-allow" class="primary">Download models</button>
             <button id="consent-skip">Lights only</button>
@@ -162,7 +162,7 @@ function renderModelStatus(status: ModelStatus) {
 	let text = "";
 	if (status.kind === "loading") text = "Loading model…";
 	else if (status.kind === "needs-consent") text = consentDismissed ? "Lights only — model downloads are off" : "";
-	else if (status.kind === "unavailable") text = `Lights only — ${status.model.split("/").pop()} is not in the Photon 2 repository (Workshop content)`;
+	else if (status.kind === "unavailable") text = `Lights only — ${status.model.split("/").pop()} is not in the Photon repositories (Workshop content)`;
 	else if (status.kind === "none" && current) text = "Lights only — this component has no model of its own (it mounts on a vehicle)";
 	chip.textContent = text;
 	chip.hidden = !show3d || text === "";

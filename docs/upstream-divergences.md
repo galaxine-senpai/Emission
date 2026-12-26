@@ -47,8 +47,10 @@ every failure (offline, rate-limited, blocked, corrupt response).
 
 ## Trust model: loading models from GitHub
 
-The 3D view can download Photon 2's models and textures (see the README's
-"3D view" section). That is a second, separate opt-in:
+The models the bundled components use ship with the app (see the README's
+"3D view" section) and are read from its own origin. For anything else, the 3D
+view can download from the Photon 2 repository. That is a second, separate
+opt-in:
 
 - **What is fetched.** Binary `.mdl` / `.vvd` / `.vtx` / `.vtf` files and text
   `.vmt` / `.png` files, only from `raw.githubusercontent.com/photonle/Photon-v2`
@@ -61,9 +63,9 @@ The 3D view can download Photon 2's models and textures (see the README's
   which bounds-check every offset and produce typed arrays, and from there to
   WebGL. Nothing fetched is executed. A file that does not parse is dropped and
   the component shows lights only.
-- **Why not bundle them.** They are not MIT-licensed, and many are third-party
-  work used by Photon under their authors' terms. Shipping them here would be
-  redistribution; pointing the user's browser at Photon's own repository is not.
+- **Bundled files get the same treatment.** They pass through the same
+  readers; the only extra step is gunzip, done by the browser's own
+  `DecompressionStream`.
 
 ## Probable Photon 2 defects observed
 

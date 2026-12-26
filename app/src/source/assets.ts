@@ -1,15 +1,14 @@
-// Where the 3D view gets Photon 2's models and textures from.
+// Where the 3D view gets Photon's models and textures from.
 //
-// None of those files are in this repository or its build output: unlike the
-// component Lua they are not MIT-licensed (see PHOTON2_LICENSE.txt), and many
-// belong to third-party authors. Instead the handful of files a component
-// needs are read on demand from one of two places:
-//
-//  1. A local Photon 2 checkout, when the dev server finds one at
-//     `photon-v2-src/` (see vite.config.ts). No network, no consent needed.
+//  1. Files next to the app, under `p2-assets/`. In a build that is the
+//     bundle written by scripts/pack-assets.mjs (the files the bundled
+//     components use, from the Photon 2 and Photon 1 repositories). Under the
+//     dev server it is a whole local Photon 2 checkout if one is present (see
+//     vite.config.ts). No consent needed: nothing leaves the app's own origin.
 //  2. The Photon 2 repository on GitHub, pinned to the commit recorded in
-//     data/assetIndex.json. This is opt-in: nothing is requested until the
-//     user allows it. Responses are kept in the browser's Cache Storage.
+//     data/assetIndex.json, for anything not found in (1) -- e.g. a component
+//     added by an update. This is opt-in: nothing is requested until the user
+//     allows it. Responses are kept in the browser's Cache Storage.
 //
 // Fetched bytes are only ever handed to the parsers in this directory, which
 // bounds-check everything and produce plain typed arrays.
@@ -42,14 +41,12 @@ export function setRemoteAssetsAllowed(on: boolean): void {
 	} catch {
 		/* no storage: the choice lasts for this page only */
 	}
-	if (on) sessionAllowed = true;
-	sourcePromise = null;
+	sessionAllowed = on;
 	// Answers given while no source was available ("not found") are stale now.
 	inflight.clear();
 }
 
 let sessionAllowed = false;
-let sourcePromise: Promise<AssetSource | null> | null = null;
 let localProbe: Promise<AssetSource | null> | null = null;
 
 function probeLocal(): Promise<AssetSource | null> {
@@ -65,28 +62,34 @@ function probeLocal(): Promise<AssetSource | null> {
 	})());
 }
 
-/** The active source, or null when no local checkout is served and the user
- * has not allowed downloads from GitHub. */
-function getSource(): Promise<AssetSource | null> {
-	return (sourcePromise ??= (async () => {
-		const local = await probeLocal();
-		if (local) return local;
-		if (!sessionAllowed && !remoteAssetsAllowed()) return null;
-		const index = (await import("../data/assetIndex.json")).default as { commit: string; files: string[] };
-		return { kind: "github", base: `${GITHUB_RAW}${index.commit}/`, files: new Set(index.files), commit: index.commit };
-	})());
-}
+let githubIndex: Promise<AssetSource> | null = null;
 
-export async function assetSourceKind(): Promise<AssetSourceKind | null> {
-	return (await getSource())?.kind ?? null;
+/** The pinned GitHub listing. Building it reads bundled data only. */
+function githubSource(): Promise<AssetSource> {
+	return (githubIndex ??= (async () => {
+		const index = (await import("../data/assetIndex.json")).default as { commit: string; files: string[] };
+		return { kind: "github", base: `${GITHUB_RAW}${index.commit}/`, files: new Set(index.files), commit: index.commit } satisfies AssetSource;
+	})());
 }
 
 const normalize = (path: string) => path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
 
-/** Whether `path` (e.g. "models/x/y.mdl") exists upstream. Never hits the network. */
+export type AssetOrigin = AssetSourceKind | "needs-consent";
+
+/** Where `path` (e.g. "models/x/y.mdl") would be read from: next to the app,
+ * from GitHub, from GitHub once the user allows it, or nowhere (null). Never
+ * hits the network beyond the app's own origin. */
+export async function assetOrigin(path: string): Promise<AssetOrigin | null> {
+	const key = normalize(path);
+	if ((await probeLocal())?.files.has(key)) return "local";
+	if (!(await githubSource()).files.has(key)) return null;
+	return sessionAllowed || remoteAssetsAllowed() ? "github" : "needs-consent";
+}
+
+/** Whether `path` can be read right now. */
 export async function hasAsset(path: string): Promise<boolean> {
-	const src = await getSource();
-	return !!src && src.files.has(normalize(path));
+	const origin = await assetOrigin(path);
+	return origin === "local" || origin === "github";
 }
 
 const inflight = new Map<string, Promise<ArrayBuffer | null>>();
@@ -107,11 +110,11 @@ export function fetchAsset(path: string): Promise<ArrayBuffer | null> {
 }
 
 async function load(key: string): Promise<ArrayBuffer | null> {
-	const src = await getSource();
-	if (!src || !src.files.has(key)) return null;
-	// Every path segment comes from the index (or a local directory walk), so
-	// it is already a real file name; encode it anyway so nothing in a
-	// component file can steer the URL.
+	const origin = await assetOrigin(key);
+	if (origin !== "local" && origin !== "github") return null;
+	const src = origin === "local" ? (await probeLocal())! : await githubSource();
+	// Every path segment comes from an index of real file names; encode it
+	// anyway so nothing in a component file can steer the URL.
 	const url = src.base + key.split("/").map(encodeURIComponent).join("/");
 	try {
 		if (src.kind === "github" && typeof caches !== "undefined") {
@@ -124,10 +127,20 @@ async function load(key: string): Promise<ArrayBuffer | null> {
 			return await res.arrayBuffer();
 		}
 		const res = await fetch(url);
-		return res.ok ? await res.arrayBuffer() : null;
+		return res.ok ? await gunzipIfNeeded(await res.arrayBuffer()) : null;
 	} catch {
 		return null;
 	}
+}
+
+/** Bundled files are stored gzipped under their original names (see
+ * scripts/pack-assets.mjs); none of the real formats start with gzip's magic
+ * bytes, so sniffing is unambiguous. */
+async function gunzipIfNeeded(buf: ArrayBuffer): Promise<ArrayBuffer> {
+	const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+	if (head[0] !== 0x1f || head[1] !== 0x8b) return buf;
+	const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+	return await new Response(stream).arrayBuffer();
 }
 
 /** Delete every cached download (all pinned commits). */

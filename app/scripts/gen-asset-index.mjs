@@ -1,10 +1,10 @@
 // Writes src/data/assetIndex.json: the upstream Photon 2 commit the app pins
 // its 3D assets to, and the list of model / material files that exist there.
 //
-// Only file NAMES are recorded. The assets themselves are not MIT-licensed
-// (see PHOTON2_LICENSE.txt) and are never copied into this repository; the 3D
-// view downloads the few files a component needs straight from the Photon 2
-// repository at this commit, on demand.
+// Only file NAMES are recorded. The files the bundled components use ship in
+// public/p2-assets (see pack-assets.mjs); this index is for everything else,
+// which the 3D view can download from the Photon 2 repository at this commit
+// if the user allows it.
 //
 // Usage: node scripts/gen-asset-index.mjs [path-to-Photon-v2-checkout]
 // Default checkout: ../photon-v2-src (git-ignored). Re-run after pulling

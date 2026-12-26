@@ -9,8 +9,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * Dev-only: serve Photon 2's models and materials from a local checkout so
  * the 3D view works offline and without the GitHub opt-in. Looks for the
  * checkout at ../photon-v2-src (git-ignored; see the README) or $P2_SRC.
- * Nothing is copied into the build -- `vite build` never runs this, and the
- * built app reads those files from GitHub instead (see src/source/assets.ts).
+ * When a checkout is present it takes precedence over the packed bundle in
+ * public/p2-assets (which is what `vite build` ships; see
+ * scripts/pack-assets.mjs and src/source/assets.ts).
  */
 function localPhotonAssets(): Plugin {
 	const root = path.resolve(process.env.P2_SRC || path.join(__dirname, "..", "photon-v2-src"));

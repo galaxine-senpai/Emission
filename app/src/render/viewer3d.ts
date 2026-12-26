@@ -20,7 +20,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { CompiledComponent, CompiledElement, ResolvedState } from "../engine/types";
-import { assetSourceKind } from "../source/assets";
+import { assetOrigin } from "../source/assets";
 import { loadMaterial, loadModel, loadTexture, placeholderMaterial, type LoadedModel } from "./sourceAssets";
 
 export type ModelStatus =
@@ -265,10 +265,14 @@ export class Viewer3D {
 		}
 		this.setStatus({ kind: "loading" });
 		(async () => {
-			const source = await assetSourceKind();
+			const source = await assetOrigin(modelPath);
 			if (token !== this.buildToken) return;
-			if (!source) {
+			if (source === "needs-consent") {
 				this.setStatus({ kind: "needs-consent" });
+				return;
+			}
+			if (!source) {
+				this.setStatus({ kind: "unavailable", model: modelPath });
 				return;
 			}
 			const loaded = await loadModel(modelPath);

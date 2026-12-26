@@ -11,10 +11,9 @@ Photon 2 (<https://github.com/photonle/Photon-v2>) is a Garry's Mod
 emergency-lighting addon whose lightbars ("components") are declarative `.lua`
 files. This tool runs that lighting logic outside the game and writes the same
 format back out. It is not a Garry's Mod addon and is not affiliated with the
-Photon Lighting Group. Only the upstream Lua component sources are bundled — no
-models, materials, or sounds. The 3D view reads a component's model and
-textures straight from the Photon 2 repository when you ask for it (see
-[3D view](#3d-view)); the 2D schematic needs nothing but the Lua.
+Photon Lighting Group. It ships the upstream Lua component sources and the
+models and textures those components use from the Photon repositories (see
+"3D view" and "Licensing" below); no sounds.
 
 ## Requirements
 
@@ -58,22 +57,32 @@ their authored position and angle using their real `Shape`/`Detail` textures,
 Drag to orbit, scroll to zoom, right-drag to pan; **Reset view** re-frames.
 **Schematic** switches to the flat 2D view.
 
-Photon 2's models and textures are **not** in this repository or in the built
-app. Its license covers Lua only; the art belongs to Photon and to third-party
-authors (see `app/PHOTON2_LICENSE.txt`). They are loaded from one of:
+The models and textures come with the app, in `app/public/p2-assets/`. That
+folder holds the files the bundled components actually load (658 files, about
+33 MB): everything they reference in the
+[Photon 2](https://github.com/photonle/Photon-v2) repository, plus the Jet
+Solaris model, which is only in the
+[Photon 1](https://github.com/photonle/Photon) repository. They are Photon's
+and the model authors' work, not this project's; see "Licensing".
 
-- **GitHub, on request.** The first time a model is needed the viewer asks.
-  If you allow it, the files that component uses (typically a model plus a few
-  textures) are downloaded from `github.com/photonle/Photon-v2`, pinned to the
-  commit recorded in `app/src/data/assetIndex.json`, and kept in the browser's
-  cache. Decline and you get the lights alone, floating in place.
-- **A local checkout, in development.** If `photon-v2-src/` (git-ignored)
-  holds a clone of Photon 2, `npm run dev` serves models from it directly: no
-  network, no prompt. `P2_SRC=/path/to/Photon-v2` points it elsewhere.
+- **Regenerating the folder.** `npm run pack-assets [photon-2-checkout]
+  [photon-1-checkout]` copies the files listed in
+  `app/scripts/bundled-assets.txt` out of local clones (defaults:
+  `photon-v2-src/` and `photon-v1-src/`, both git-ignored). Textures keep only
+  the mip level the viewer uses, vertex files lose their tangent data, and
+  everything but the PNGs is gzipped; the app unpacks on load.
+- **Anything not in the folder** (for example a model used by a component that
+  arrived through an update) can be downloaded from
+  `github.com/photonle/Photon-v2`, pinned to the commit in
+  `app/src/data/assetIndex.json`. The viewer asks first; decline and you get
+  the lights alone, floating in place.
+- **In development**, if `photon-v2-src/` holds a clone of Photon 2,
+  `npm run dev` serves models from it directly instead of from the folder.
+  `P2_SRC=/path/to/Photon-v2` points it elsewhere.
 
 About a quarter of the bundled components show lights only, by design: vehicle
 lighting components have no model of their own, and some lightbars use models
-that ship in Steam Workshop addons rather than in the Photon 2 repository. The
+that ship in Steam Workshop addons rather than in either Photon repository. The
 viewer says which case applies.
 
 `npm run gen-asset-index` (with a Photon 2 checkout present) re-pins the commit
@@ -155,6 +164,17 @@ Photon 2 Lua.
 
 The bundled Lua under `app/src/data/components/` is copied from the upstream
 Photon 2 repository and is MIT-licensed (`app/PHOTON2_LICENSE.txt`). That license
-covers Lua code only, not art assets, which is why none are included: the 3D
-view fetches them from Photon 2's own repository at view time and never
-redistributes them. `app/src/data/assetIndex.json` lists file names only.
+covers Lua code only.
+
+The models and textures in `app/public/p2-assets/` are **not** MIT-licensed and
+are not covered by this project's licence. They are redistributed from the
+Photon 2 and Photon 1 repositories for use in this viewer, with credit shown in
+the app's header and in `app/public/p2-assets/NOTICE.md`. Photon 2's licence
+permits reuse of original Photon content with attribution; the folders
+`sentry`, `noble` and others hold third-party authors' work that Photon uses
+under those authors' own terms, which that licence does not pass on. The Photon
+1 repository states a non-commercial Creative Commons licence for its code and
+no separate terms for its models. Anyone redistributing this app, especially
+commercially, should check those terms; if an author asks for their files to be
+removed, delete them from `app/scripts/bundled-assets.txt` and re-run
+`npm run pack-assets`.

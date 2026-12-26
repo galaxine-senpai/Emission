@@ -74,6 +74,8 @@ app.innerHTML = `
         <button id="play-pause">Pause</button>
         <button id="reset-dash">Reset dashboard</button>
         <button id="reset-view">Reset view</button>
+        <label id="rt-toggle" class="rt-toggle" title="Experimental: lit elements light the model and the ground, with ray-traced shadows. Heavy on the GPU."><input type="checkbox" id="rt-enabled" /> Ray-traced lighting <span class="rt-tag">experimental</span></label>
+        <span id="gpu-label" class="gpu-label" hidden></span>
         <span class="spacer"></span>
         <span id="fps-label" style="font-size:11px;color:var(--text-dim);"></span>
       </div>
@@ -145,6 +147,11 @@ function ensureViewer3d(): Viewer3D | null {
 		viewer3d = new Viewer3D(document.getElementById("view3d")!);
 		viewer3d.onInvalidate = invalidate;
 		viewer3d.onStatus = renderModelStatus;
+		viewer3d.setRayTracing((document.getElementById("rt-enabled") as HTMLInputElement | null)?.checked ?? false);
+		const gpu = document.getElementById("gpu-label")!;
+		const name = viewer3d.gpuName();
+		gpu.textContent = name ? `GPU: ${name}` : "";
+		gpu.title = "The graphics adapter your browser is rendering with. If this is not your dedicated card, set the browser to high performance in your OS graphics settings.";
 	} catch (e) {
 		// No WebGL (or it is blocked): fall back to the schematic for good.
 		console.warn("3D view unavailable:", e);
@@ -177,6 +184,9 @@ function applyViewMode() {
 	document.getElementById("view-2d")!.classList.toggle("active", !is3d);
 	(document.getElementById("view-3d") as HTMLButtonElement).disabled = webglFailed;
 	(document.getElementById("reset-view") as HTMLButtonElement).hidden = !is3d;
+	document.getElementById("rt-toggle")!.hidden = !is3d;
+	const gpuLabel = document.getElementById("gpu-label")!;
+	gpuLabel.hidden = !is3d || gpuLabel.textContent === "";
 	if (is3d) {
 		viewer3d!.resize();
 		viewer3d!.setComponent(current);
@@ -201,6 +211,24 @@ function setViewMode(mode: "3d" | "2d") {
 document.getElementById("view-3d")!.addEventListener("click", () => setViewMode("3d"));
 document.getElementById("view-2d")!.addEventListener("click", () => setViewMode("2d"));
 document.getElementById("reset-view")!.addEventListener("click", () => viewer3d?.frame());
+const rtBox = document.getElementById("rt-enabled") as HTMLInputElement;
+const applyRayTracing = () => {
+	viewer3d?.setRayTracing(rtBox.checked);
+};
+try {
+	rtBox.checked = localStorage.getItem("emission.raytraced") === "1";
+} catch {
+	/* no storage */
+}
+applyRayTracing();
+rtBox.addEventListener("change", () => {
+	try {
+		localStorage.setItem("emission.raytraced", rtBox.checked ? "1" : "0");
+	} catch {
+		/* no storage */
+	}
+	applyRayTracing();
+});
 document.getElementById("consent-allow")!.addEventListener("click", () => {
 	setRemoteAssetsAllowed(true);
 	resetAssetCaches();

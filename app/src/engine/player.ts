@@ -1,4 +1,4 @@
-import type { CompiledComponent, CompiledElement, CompiledSegment, ResolvedState, RGB, BoneStateDef } from "./types";
+import type { CompiledComponent, CompiledElement, CompiledSegment, ResolvedState, RGB, BoneStateDef, StateLayers } from "./types";
 import { parseStateToken, mixRGB } from "./color";
 
 /** Matches compiler.ts's DEFAULT_FRAME_DURATION; used only as a divide-by-zero
@@ -97,6 +97,7 @@ export class ComponentPlayer {
 	private forced: Record<string, string | null> = {};
 	private visualIntensity: Record<number, number> = {};
 	private visualColor: Record<number, RGB> = {};
+	private visualLayers: Record<number, StateLayers> = {};
 	private lastStatesTimeMs = 0;
 	private boneRuntime: Record<number, BoneRuntime> = {};
 	/** Resumable frame cursor for sequences with VariableFrameDuration, keyed
@@ -143,6 +144,7 @@ export class ComponentPlayer {
 		this.currentModes = {};
 		this.visualIntensity = {};
 		this.visualColor = {};
+		this.visualLayers = {};
 		this.boneRuntime = {};
 		this.vfdCursor = {};
 		for (const name of Object.keys(this.component.segments)) {
@@ -456,23 +458,33 @@ export class ComponentPlayer {
 	 * mirroring Photon2's per-element intensity ramp. Plain (non-`~`) states
 	 * still snap instantly, preserving crisp strobe flashes. */
 	private applyTransition(elementIndex: number, target: ResolvedState, dt: number): ResolvedState {
+		// PhotonElementColor:SetTarget ignores a colour the new state does not
+		// define, so each layer keeps the last colour it was given. That is
+		// what lets "~OFF" (no colours, Intensity 0) fade out the previous
+		// state's colours.
+		let layers = this.visualLayers[elementIndex];
+		if (target.layers) layers = this.visualLayers[elementIndex] = layers ? { ...layers, ...target.layers } : target.layers;
+
 		if (!target.transitions) {
 			this.visualIntensity[elementIndex] = target.intensity;
 			this.visualColor[elementIndex] = target.color;
-			return target;
+			return layers === target.layers ? target : { ...target, layers };
 		}
+		// light_2d.lua DoPreRender: intensity moves linearly, by
+		// frameTime * IntensityGainFactor up or IntensityLossFactor down.
 		const currentIntensity = this.visualIntensity[elementIndex] ?? 0;
 		const currentColor = this.visualColor[elementIndex] ?? target.color;
 		const rising = target.intensity >= currentIntensity;
-		const rate = Math.max(0.01, rising ? target.gainFactor : target.lossFactor);
-		const factor = dt > 0 ? 1 - Math.exp(-rate * dt) : 0;
+		const step = Math.max(0.01, rising ? target.gainFactor : target.lossFactor) * Math.max(0, dt);
+		const gap = Math.abs(target.intensity - currentIntensity);
+		const factor = gap <= step ? 1 : step / gap;
 
 		const newIntensity = currentIntensity + (target.intensity - currentIntensity) * factor;
 		const newColor = mixRGB(currentColor, target.color, factor);
 		this.visualIntensity[elementIndex] = newIntensity;
 		this.visualColor[elementIndex] = newColor;
 
-		return { ...target, intensity: newIntensity, color: newColor };
+		return { ...target, intensity: newIntensity, color: newColor, layers };
 	}
 }
 

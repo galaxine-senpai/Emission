@@ -1,0 +1,178 @@
+// Photon 2's light bloom, as cl_render_bloom.lua does it (the default,
+// non-shader path): the lit shapes and meshes are drawn on their own against
+// the scene's depth, that picture is blurred twice (tight and wide), and the
+// results are added back over the frame several times.
+//
+// Who draws what is decided by three.js layers, set up in viewer3d.ts:
+//   LAYER_OCCLUDER  opaque model geometry, depth only
+//   LAYER_MESH_SRC  mesh lights in their draw colour ("mesh source")
+//   LAYER_BLOOM     mesh lights in their bloom colour + 2D light shapes
+import * as THREE from "three";
+import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
+
+export const LAYER_BLOOM = 1;
+export const LAYER_MESH_SRC = 2;
+export const LAYER_OCCLUDER = 3;
+
+// cl_convars.lua defaults.
+const INNER_BLUR = 1; // ph2_bloom_inner_blur_x / _y
+const OUTER_BLUR = 5; // ph2_bloom_outer_blur_x / _y
+const ADD_OUTER = 2; // ph2_bloom_add_outer_passes
+const ADD_INNER = 4; // ph2_bloom_add_inner_passes
+const ADD_MESH_SRC = 2; // ph2_bloom_add_src_passes
+/** The game blurs at screen resolution; blur sizes are scaled from this
+ * height so the glow covers the same share of the picture at any size. */
+const REFERENCE_HEIGHT = 1080;
+
+const VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+	vUv = uv;
+	gl_Position = vec4(position.xy, 0.0, 1.0);
+}`;
+
+const COPY_FRAG = /* glsl */ `
+uniform sampler2D tMap;
+varying vec2 vUv;
+void main() {
+	gl_FragColor = vec4(texture2D(tMap, vUv).rgb, 1.0);
+}`;
+
+// 9-tap Gaussian using bilinear taps.
+const BLUR_FRAG = /* glsl */ `
+uniform sampler2D tMap;
+uniform vec2 uStep;
+varying vec2 vUv;
+void main() {
+	vec3 c = texture2D(tMap, vUv).rgb * 0.2270270270;
+	c += (texture2D(tMap, vUv + uStep * 1.3846153846).rgb + texture2D(tMap, vUv - uStep * 1.3846153846).rgb) * 0.3162162162;
+	c += (texture2D(tMap, vUv + uStep * 3.2307692308).rgb + texture2D(tMap, vUv - uStep * 3.2307692308).rgb) * 0.0702702703;
+	gl_FragColor = vec4(c, 1.0);
+}`;
+
+const COMBINE_FRAG = /* glsl */ `
+uniform sampler2D tScene;
+uniform sampler2D tOuter;
+uniform sampler2D tInner;
+uniform sampler2D tMeshSrc;
+uniform vec3 uGain;
+varying vec2 vUv;
+void main() {
+	vec3 c = texture2D(tScene, vUv).rgb;
+	c += texture2D(tOuter, vUv).rgb * uGain.x;
+	c += texture2D(tInner, vUv).rgb * uGain.y;
+	c += texture2D(tMeshSrc, vUv).rgb * uGain.z;
+	gl_FragColor = vec4(c, 1.0);
+}`;
+
+/** An 8-bit sRGB target: blending happens on linear values and clamps to
+ * 0..1, like the game's own render targets. */
+export function makeLdrTarget(w: number, h: number, depth: boolean, samples = 0): THREE.WebGLRenderTarget {
+	const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.UnsignedByteType, depthBuffer: depth, samples });
+	rt.texture.colorSpace = THREE.SRGBColorSpace;
+	return rt;
+}
+
+export class PhotonBloomPass extends Pass {
+	private scene: THREE.Scene;
+	private camera: THREE.Camera;
+	private capture = makeLdrTarget(1, 1, true);
+	private meshSrc = makeLdrTarget(1, 1, false);
+	private inner = makeLdrTarget(1, 1, false);
+	private outer = makeLdrTarget(1, 1, false);
+	private scratch = makeLdrTarget(1, 1, false);
+	private depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+	private copy = new THREE.ShaderMaterial({ uniforms: { tMap: { value: null } }, vertexShader: VERT, fragmentShader: COPY_FRAG, depthTest: false, depthWrite: false });
+	private blur = new THREE.ShaderMaterial({ uniforms: { tMap: { value: null }, uStep: { value: new THREE.Vector2() } }, vertexShader: VERT, fragmentShader: BLUR_FRAG, depthTest: false, depthWrite: false });
+	private combine = new THREE.ShaderMaterial({
+		uniforms: { tScene: { value: null }, tOuter: { value: null }, tInner: { value: null }, tMeshSrc: { value: null }, uGain: { value: new THREE.Vector3(ADD_OUTER, ADD_INNER, ADD_MESH_SRC) } },
+		vertexShader: VERT,
+		fragmentShader: COMBINE_FRAG,
+		depthTest: false,
+		depthWrite: false,
+	});
+	private quad = new FullScreenQuad(this.copy);
+	private black = new THREE.Color(0, 0, 0);
+	private savedClear = new THREE.Color();
+	private height = 1;
+
+	constructor(scene: THREE.Scene, camera: THREE.Camera) {
+		super();
+		this.scene = scene;
+		this.camera = camera;
+	}
+
+	setSize(width: number, height: number) {
+		for (const rt of [this.capture, this.meshSrc, this.inner, this.outer, this.scratch]) rt.setSize(width, height);
+		this.height = height;
+	}
+
+	dispose() {
+		for (const rt of [this.capture, this.meshSrc, this.inner, this.outer, this.scratch]) rt.dispose();
+		for (const m of [this.depthOnly, this.copy, this.blur, this.combine]) m.dispose();
+		this.quad.dispose();
+	}
+
+	private fullscreen(renderer: THREE.WebGLRenderer, material: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null) {
+		this.quad.material = material;
+		renderer.setRenderTarget(target);
+		this.quad.render(renderer);
+	}
+
+	private blurInto(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget, size: number) {
+		const px = (size * this.height) / REFERENCE_HEIGHT;
+		const u = this.blur.uniforms;
+		u.tMap.value = this.capture.texture;
+		u.uStep.value.set(px / this.capture.width, 0);
+		this.fullscreen(renderer, this.blur, this.scratch);
+		u.tMap.value = this.scratch.texture;
+		u.uStep.value.set(0, px / this.capture.height);
+		this.fullscreen(renderer, this.blur, target);
+	}
+
+	render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+		const { scene, camera } = this;
+		const background = scene.background;
+		const autoClear = renderer.autoClear;
+		const mask = camera.layers.mask;
+		renderer.getClearColor(this.savedClear);
+		const clearAlpha = renderer.getClearAlpha();
+		scene.background = null;
+		renderer.autoClear = false;
+		renderer.setClearColor(this.black, 1);
+
+		// Scene depth, so lit surfaces are hidden by whatever is in front.
+		renderer.setRenderTarget(this.capture);
+		renderer.clear(true, true, true);
+		scene.overrideMaterial = this.depthOnly;
+		camera.layers.set(LAYER_OCCLUDER);
+		renderer.render(scene, camera);
+		scene.overrideMaterial = null;
+
+		// Mesh lights as drawn; kept aside to be added back un-blurred.
+		camera.layers.set(LAYER_MESH_SRC);
+		renderer.render(scene, camera);
+		this.copy.uniforms.tMap.value = this.capture.texture;
+		this.fullscreen(renderer, this.copy, this.meshSrc);
+
+		// Mesh bloom colours, then the 2D shapes, over the top.
+		renderer.setRenderTarget(this.capture);
+		camera.layers.set(LAYER_BLOOM);
+		renderer.render(scene, camera);
+
+		this.blurInto(renderer, this.inner, INNER_BLUR);
+		this.blurInto(renderer, this.outer, OUTER_BLUR);
+
+		const u = this.combine.uniforms;
+		u.tScene.value = readBuffer.texture;
+		u.tOuter.value = this.outer.texture;
+		u.tInner.value = this.inner.texture;
+		u.tMeshSrc.value = this.meshSrc.texture;
+		this.fullscreen(renderer, this.combine, this.renderToScreen ? null : writeBuffer);
+
+		camera.layers.mask = mask;
+		scene.background = background;
+		renderer.autoClear = autoClear;
+		renderer.setClearColor(this.savedClear, clearAlpha);
+	}
+}

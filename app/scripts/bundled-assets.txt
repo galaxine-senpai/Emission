@@ -661,3 +661,5 @@ models/sentry/props/spotlightpar46_left_up.vvd
 models/sentry/props/spotlightpar46_right_up.dx90.vtx
 models/sentry/props/spotlightpar46_right_up.mdl
 models/sentry/props/spotlightpar46_right_up.vvd
+materials/photon/sprites/sprite_generic.vtf
+materials/sprites/emv/flare_secondary.vtf

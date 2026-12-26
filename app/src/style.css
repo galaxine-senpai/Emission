@@ -780,3 +780,38 @@ select {
 	gap: 8px;
 	justify-content: flex-end;
 }
+
+/* Ray-traced lighting toggle (3D view only) */
+.rt-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--text-dim, #9aa0aa);
+	cursor: pointer;
+	user-select: none;
+}
+.rt-toggle[hidden] {
+	display: none;
+}
+.rt-tag {
+	font-size: 10px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	padding: 1px 5px;
+	border: 1px solid currentColor;
+	border-radius: 4px;
+	opacity: 0.7;
+}
+.gpu-label {
+	font-size: 11px;
+	color: var(--text-dim, #9aa0aa);
+	opacity: 0.8;
+	max-width: 260px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.gpu-label[hidden] {
+	display: none;
+}

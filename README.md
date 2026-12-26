@@ -57,6 +57,26 @@ their authored position and angle using their real `Shape`/`Detail` textures,
 Drag to orbit, scroll to zoom, right-drag to pan; **Reset view** re-frames.
 **Schematic** switches to the flat 2D view.
 
+**Lighting** follows Photon 2's own renderer (`cl_render_light_2d.lua`,
+`cl_render_bloom.lua`) rather than a generic glow. Each state's separate
+colours are used as the game uses them: two colour-subtracting halo sprites,
+two additive glow sprites sized by how squarely the light faces the camera, a
+subtractive fill under the detail quad, the detail and shape quads, mesh
+lights in their draw and bloom colours, and Photon's two-radius bloom added
+back at its default pass counts. Fades use the game's linear intensity ramp.
+What is not reproduced: the game's HDR auto-exposure, occlusion of glow
+sprites by the model, and the map's own lighting (the "overexposure" whitening
+assumes a fixed dark surrounding).
+
+**Ray-traced lighting (experimental)**, the checkbox under the view, makes lit
+elements actually light the model and a ground plane: every lit pixel fires a
+shadow ray per nearby light through a BVH of the model's opaque geometry
+(`app/src/render/rayTrace.ts`). Rotating beacons use their `Projected` beam
+elements, so the beam sweeps. It needs a real GPU; the label beside the
+checkbox shows which one the browser is using. Limits: up to 32 lights at
+once, hard shadows, no bounced light, and shadow geometry is taken in the
+model's rest pose (rotating parts cast shadows as if stationary).
+
 The models and textures come with the app, in `app/public/p2-assets/`. That
 folder holds the files the bundled components actually load (658 files, about
 33 MB): everything they reference in the

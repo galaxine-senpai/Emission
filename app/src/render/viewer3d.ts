@@ -16,7 +16,6 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { CompiledComponent, CompiledElement, ResolvedState } from "../engine/types";
@@ -30,15 +29,29 @@ export type ModelStatus =
 	| { kind: "needs-consent" } // downloads not allowed yet
 	| { kind: "unavailable"; model: string }; // not in the Photon 2 repository
 
-const DEG = Math.PI / 180;
-/** Brightness multiplier that pushes lit surfaces past the bloom threshold. */
-const LIGHT_GAIN = 0.95;
+import { layerColor } from "../engine/color";
+import type { BlendPair, RGB } from "../engine/types";
+import { MAX_RT_LIGHTS, rtUniforms, setRayTraceGeometry, setRayTraced } from "./rayTrace";
+import { LAYER_BLOOM, LAYER_MESH_SRC, LAYER_OCCLUDER, PhotonBloomPass, makeLdrTarget } from "./photonBloom";
 
-/** Glow sprite diameter in Source units for a Scale = 1 light seen head-on,
- * and its brightness. The game's sprites are larger but far fainter; these
- * are tuned so a module reads as lit without swallowing its neighbours. */
-const GLOW_SIZE = 5.5;
-const GLOW_GAIN = 0.16;
+const DEG = Math.PI / 180;
+// Sprite sizes from cl_render_light_2d.lua, in Source units for a Scale = 1
+// light at full intensity seen head-on.
+const GLOW_SIZE = 8;
+const SUB_MID_SIZE = GLOW_SIZE * 0.5;
+const SUB_OUTER_SIZE = GLOW_SIZE * 2;
+const ADD_WIDE_SIZE = SUB_OUTER_SIZE * 2;
+const ADD_FLARE_SIZE = GLOW_SIZE * 3;
+const ADD_WIDE_ALPHA = 64 / 255;
+/** The game whitens a light's detail (by up to 192) and a lit mesh (by up to
+ * 128) the darker the surroundings are ("overexposure"). This is how dark
+ * the viewer's surroundings count as: 0 = daylight, 1 = pitch black. */
+const DARKNESS = 0.7;
+/** Ray-traced mode: how strongly a lit element lights its surroundings.
+ * Scales (linear colour) / distance^2, distances in Source units. */
+const RT_POWER = 260;
+const DETAIL_WHITE = 192 * DARKNESS;
+const MESH_WHITE = 128 * DARKNESS;
 
 /** Source Angle(pitch, yaw, roll) -> quaternion, in Source axes. */
 function angleQuat(p: number, y: number, r: number): THREE.Quaternion {
@@ -65,6 +78,8 @@ function radialTexture(stops: Array<[number, number]>, size = 128): THREE.Textur
 	const ctx = c.getContext("2d")!;
 	const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
 	for (const [at, a] of stops) g.addColorStop(at, `rgba(255,255,255,${a})`);
+	ctx.fillStyle = "#000";
+	ctx.fillRect(0, 0, size, size);
 	ctx.fillStyle = g;
 	ctx.fillRect(0, 0, size, size);
 	const t = new THREE.CanvasTexture(c);
@@ -78,6 +93,8 @@ function softRectTexture(): THREE.Texture {
 	c.width = 128;
 	c.height = 64;
 	const ctx = c.getContext("2d")!;
+	ctx.fillStyle = "#000";
+	ctx.fillRect(0, 0, 128, 64);
 	ctx.filter = "blur(6px)";
 	ctx.fillStyle = "#fff";
 	ctx.fillRect(14, 14, 100, 36);
@@ -111,20 +128,35 @@ function materialName(v: unknown): string | undefined {
 	return undefined;
 }
 
+/** Every layer here is drawn as texture * colour straight onto (or off) the
+ * frame, which is what the game's materials amount to: the light textures
+ * are opaque, bright-on-black images. */
 interface Light2D {
 	index: number;
 	holder: THREE.Group;
-	shape: THREE.MeshBasicMaterial;
-	detail: THREE.MeshBasicMaterial | null;
-	glow: THREE.Sprite;
-	glowMat: THREE.SpriteMaterial;
 	scale: number;
+	matrixScale: number;
+	fill: THREE.MeshBasicMaterial | null;
+	detail: THREE.MeshBasicMaterial | null;
+	shape: THREE.MeshBasicMaterial;
+	bloom: THREE.MeshBasicMaterial;
+	/** Half the larger side: the emitter's size for ray-traced lighting. */
+	radius: number;
+	/** Subtractive / additive glow sprites; absent when DrawLightPoints is off. */
+	subOuter: THREE.Sprite | null;
+	subMid: THREE.Sprite | null;
+	addWide: THREE.Sprite | null;
+	addFlare: THREE.Sprite | null;
+	matrixSub: THREE.Sprite[];
+	matrixAdd: THREE.Sprite[];
 }
 
 interface LightMesh {
 	index: number;
-	mesh: THREE.Mesh;
-	mat: THREE.MeshBasicMaterial;
+	meshes: THREE.Mesh[];
+	draw: THREE.MeshBasicMaterial;
+	source: THREE.MeshBasicMaterial;
+	bloom: THREE.MeshBasicMaterial;
 }
 
 interface SubSwap {
@@ -147,6 +179,13 @@ interface Built {
 	group: THREE.Group;
 	lights2d: Light2D[];
 	lightMeshes: LightMesh[];
+	modelMeshes: THREE.Mesh[];
+	/** Projected (beam) elements: only used as lights in ray-traced mode. */
+	projected: Array<{ index: number; node: THREE.Object3D }>;
+	/** Ray-traced mode: the plane the light falls on, and which opaque meshes
+	 * the shadow geometry was last built from. */
+	ground: THREE.Mesh | null;
+	shadowKey: string;
 	subs: SubSwap[];
 	bones: BoneDrive[];
 	bounds: THREE.Box3;
@@ -164,7 +203,7 @@ export class Viewer3D {
 	private camera = new THREE.PerspectiveCamera(32, 1, 1, 5000);
 	private controls: OrbitControls;
 	private composer: EffectComposer;
-	private bloom: UnrealBloomPass;
+	private bloom: PhotonBloomPass;
 	private root = new THREE.Group();
 	private built: Built | null = null;
 	private buildToken = 0;
@@ -172,13 +211,29 @@ export class Viewer3D {
 	private status: ModelStatus = { kind: "none" };
 
 	private quadGeo = makeLightQuad();
-	private glowTex = radialTexture([
+	/** photon/sprites/sprite_generic and sprites/emv/flare_secondary; soft
+	 * stand-ins until (or unless) the real ones load. */
+	private spriteTex = radialTexture([
 		[0, 1],
-		[0.12, 0.55],
-		[0.35, 0.16],
-		[0.7, 0.03],
+		[0.25, 0.5],
+		[0.5, 0.16],
+		[0.8, 0.03],
 		[1, 0],
 	]);
+	private flareTex = radialTexture([
+		[0, 1],
+		[0.15, 0.45],
+		[0.5, 0.08],
+		[1, 0],
+	]);
+	private spriteMats = new Set<THREE.SpriteMaterial>();
+	private flareMats = new Set<THREE.SpriteMaterial>();
+	private tmpC: RGB = { r: 0, g: 0, b: 0 };
+	private tmpCol = new THREE.Color();
+	private rayTraced = false;
+	private groundMat: THREE.MeshStandardMaterial | null = null;
+	private lastShadowBuild = 0;
+	private groundEnv: THREE.Texture | null = null;
 	private fallbackShape = softRectTexture();
 	private tmpV = new THREE.Vector3();
 	private tmpF = new THREE.Vector3();
@@ -215,10 +270,22 @@ export class Viewer3D {
 		this.controls.dampingFactor = 0.12;
 		this.controls.addEventListener("change", () => this.onInvalidate());
 
-		this.composer = new EffectComposer(this.renderer);
+		// 8-bit frame, like the game's: the subtractive glow layers rely on
+		// the picture clamping at black.
+		this.composer = new EffectComposer(this.renderer, makeLdrTarget(1, 1, true, 4));
 		this.composer.addPass(new RenderPass(this.scene, this.camera));
-		this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.3, 0.85);
+		this.bloom = new PhotonBloomPass(this.scene, this.camera);
 		this.composer.addPass(this.bloom);
+
+		const swapSprite = (name: string, mats: Set<THREE.SpriteMaterial>, set: (t: THREE.Texture) => void) =>
+			loadTexture(name).then((t) => {
+				if (!t) return;
+				set(t.texture);
+				for (const m of mats) m.map = t.texture;
+				this.onInvalidate();
+			});
+		swapSprite("photon/sprites/sprite_generic", this.spriteMats, (t) => (this.spriteTex = t));
+		swapSprite("sprites/emv/flare_secondary", this.flareMats, (t) => (this.flareTex = t));
 		this.composer.addPass(new OutputPass());
 		this.resize();
 	}
@@ -231,6 +298,104 @@ export class Viewer3D {
 		this.composer.setSize(w, h);
 		this.camera.aspect = w / h;
 		this.camera.updateProjectionMatrix();
+	}
+
+	/** Experimental: lit elements light the model and a ground plane, with
+	 * ray-traced shadows (see rayTrace.ts). */
+	setRayTracing(on: boolean) {
+		this.rayTraced = on;
+		if (!on) {
+			rtUniforms.rtCount.value = 0;
+			setRayTraceGeometry([]);
+			if (this.built) this.built.shadowKey = "";
+		}
+		this.onInvalidate();
+	}
+
+	/** Per-frame upkeep for ray-traced mode: materials, ground, shadow
+	 * geometry. Cheap when nothing changed. */
+	private updateRayTracing(built: Built) {
+		const on = this.rayTraced;
+		for (const m of built.modelMeshes) setRayTraced(m.material as THREE.Material, on);
+
+		if (on && !built.ground && !built.bounds.isEmpty()) {
+			const size = built.bounds.getSize(this.tmpV);
+			const reach = Math.max(size.x, size.y) * 2.4;
+			if (!this.groundMat) {
+				// The ground should show only what the lightbar throws on it,
+				// so it gets a black environment of its own to reflect.
+				const dark = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+				dark.mapping = THREE.EquirectangularReflectionMapping;
+				dark.needsUpdate = true;
+				this.groundEnv = dark;
+			}
+			this.groundMat ??= new THREE.MeshStandardMaterial({ color: 0x45474b, roughness: 0.5, metalness: 0, alphaMap: radialTexture([[0, 1], [0.3, 1], [1, 0]], 256), transparent: true, envMap: this.groundEnv });
+			const ground = new THREE.Mesh(new THREE.CircleGeometry(reach, 64), this.groundMat);
+			// Just under the component, where a vehicle's roof would be.
+			const c = built.bounds.getCenter(this.tmpV);
+			ground.position.set(c.x, c.y, built.bounds.min.z - 0.6);
+			ground.renderOrder = -1;
+			ground.layers.enable(LAYER_OCCLUDER);
+			built.group.add(ground);
+			built.ground = ground;
+		}
+		if (built.ground) {
+			built.ground.visible = on;
+			setRayTraced(this.groundMat!, on);
+		}
+		if (!on) return;
+
+		// Shadow casters: the opaque parts of the model, once their real
+		// materials are in. Rebuilt when that set changes.
+		const casters = built.modelMeshes.filter((m) => !(m.material as THREE.Material).transparent);
+		const key = casters.map((m) => m.id).join(",");
+		const now = performance.now();
+		if (key !== built.shadowKey && now - this.lastShadowBuild > 400) {
+			built.shadowKey = key;
+			this.lastShadowBuild = now;
+			setRayTraceGeometry(casters);
+		}
+	}
+
+	private rtCandidates: Array<{ power: number; pos: THREE.Vector3; dir: THREE.Vector3; color: THREE.Vector3; directional: number; radius: number }> = [];
+	private rtUsed = 0;
+
+	private addRtLight(pos: THREE.Vector3, dir: THREE.Vector3, color: THREE.Color, gain: number, directional: number, radius: number) {
+		const power = Math.max(color.r, color.g, color.b) * gain;
+		if (power < 0.01) return;
+		const c = (this.rtCandidates[this.rtUsed] ??= { power: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), color: new THREE.Vector3(), directional: 1, radius: 1 });
+		this.rtUsed++;
+		c.power = power;
+		c.pos.copy(pos);
+		c.dir.copy(dir);
+		c.color.set(color.r, color.g, color.b).multiplyScalar(gain);
+		c.directional = directional;
+		c.radius = radius;
+	}
+
+	/** Hand the strongest lights to the shader. */
+	private commitRtLights() {
+		const list = this.rtCandidates.slice(0, this.rtUsed).sort((a, b) => b.power - a.power);
+		const n = Math.min(MAX_RT_LIGHTS, list.length);
+		for (let i = 0; i < n; i++) {
+			rtUniforms.rtPos.value[i].copy(list[i].pos);
+			rtUniforms.rtDir.value[i].copy(list[i].dir);
+			rtUniforms.rtColor.value[i].copy(list[i].color);
+			rtUniforms.rtParams.value[i].set(list[i].directional, list[i].radius);
+		}
+		rtUniforms.rtCount.value = n;
+		this.rtUsed = 0;
+	}
+
+	/** The graphics adapter the browser gave us (e.g. "NVIDIA GeForce RTX
+	 * ..."), or "" if the browser hides it. */
+	gpuName(): string {
+		const gl = this.renderer.getContext();
+		const ext = gl.getExtension("WEBGL_debug_renderer_info");
+		const raw = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "");
+		// "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11 vs_5_0 ps_5_0, D3D11)" -> the middle part.
+		const m = /^ANGLE \([^,]*,\s*([^,]+?)(?:\s+Direct3D.*|\s+\(0x.*)?(?:,.*)?\)$/.exec(raw);
+		return (m ? m[1] : raw).trim();
 	}
 
 	getStatus(): ModelStatus {
@@ -303,7 +468,11 @@ export class Viewer3D {
 	private swap(next: Built | null) {
 		if (this.built) {
 			this.root.remove(this.built.group);
-			for (const m of this.built.ownedMaterials) m.dispose();
+			for (const m of this.built.ownedMaterials) {
+				this.spriteMats.delete(m as THREE.SpriteMaterial);
+				this.flareMats.delete(m as THREE.SpriteMaterial);
+				m.dispose();
+			}
 		}
 		this.built = next;
 		if (next) this.root.add(next.group);
@@ -314,7 +483,7 @@ export class Viewer3D {
 
 	private build(component: CompiledComponent, loaded: LoadedModel | null, extra = new Map<string, LoadedModel | null>()): Built {
 		const group = new THREE.Group();
-		const built: Built = { group, lights2d: [], lightMeshes: [], subs: [], bones: [], bounds: new THREE.Box3(), ownedMaterials: [] };
+		const built: Built = { group, lights2d: [], lightMeshes: [], modelMeshes: [], projected: [], ground: null, shadowKey: "", subs: [], bones: [], bounds: new THREE.Box3(), ownedMaterials: [] };
 
 		// Bone nodes, in bind pose. Meshes hang under the bone that owns their
 		// vertices (rigidly), carrying that bone's pose-to-bone matrix, which
@@ -363,6 +532,7 @@ export class Viewer3D {
 						parent.add(obj);
 					} else modelGroup.add(obj);
 					(slotMeshes.get(slot) ?? slotMeshes.set(slot, []).get(slot)!).push(obj);
+					built.modelMeshes.push(obj);
 					obj.updateWorldMatrix(true, false);
 					geometry.computeBoundingBox();
 					if (geometry.boundingBox) built.bounds.union(geometry.boundingBox.clone().applyMatrix4(obj.matrixWorld));
@@ -403,9 +573,16 @@ export class Viewer3D {
 
 			if (el.templateGroup === "2D") this.build2D(built, el, parent);
 			else if (el.templateGroup === "Mesh") this.buildMeshLight(built, el, parent, component, loaded, extra);
-			else if (el.templateGroup === "Sub" && loaded) this.buildSub(built, el, slotMeshes);
+			else if (el.templateGroup === "Projected") {
+				const node = new THREE.Object3D();
+				node.position.set(el.position.x, el.position.y, el.position.z);
+				node.quaternion.copy(angleQuat(el.angle.p, el.angle.y, el.angle.r));
+				parent.add(node);
+				built.projected.push({ index: el.index, node });
+			} else if (el.templateGroup === "Sub" && loaded) this.buildSub(built, el, slotMeshes);
 			else if (el.templateGroup === "Bone") {
-				const node = resolveBone(el.props.Bone);
+				// light_bone.lua: `Bone` is a bone name, `BoneId` its index.
+				const node = resolveBone(el.props.BoneId ?? el.props.Bone);
 				const axis = el.props.Axis === "p" || el.props.Axis === "r" ? el.props.Axis : "y";
 				if (node) built.bones.push({ index: el.index, node, bind: node.quaternion.clone(), axis });
 			}
@@ -446,59 +623,127 @@ export class Viewer3D {
 		const height = Math.abs(Number(el.props.Height) || 1);
 		const scale = Math.abs(Number(el.props.Scale) || 1);
 		const bloomOffset = Number(el.props.ForwardBloomOffset) || 0;
+		const n = built.lights2d.length;
 
 		const holder = new THREE.Group();
 		holder.position.set(el.position.x, el.position.y, el.position.z);
 		holder.quaternion.copy(ROTATION_2D).multiply(angleQuat(el.angle.p, el.angle.y, el.angle.r));
 		holder.visible = false;
 
-		const mkMat = (map: THREE.Texture) =>
-			new THREE.MeshBasicMaterial({
+		// The game draws every light's glow sprites first, light by light
+		// (so one light's subtractive halo bites into the glow of the lights
+		// drawn before it), then every light's quads.
+		const spriteOrder = 100 + n * 8;
+		const quadOrder = 1_000_000 + n * 4;
+
+		const quad = (map: THREE.Texture, subtract: boolean, order: number, layer = 0) => {
+			const mat = new THREE.MeshBasicMaterial({
 				map,
+				color: 0x000000,
 				transparent: true,
-				blending: THREE.AdditiveBlending,
+				blending: THREE.CustomBlending,
+				blendEquation: subtract ? THREE.ReverseSubtractEquation : THREE.AddEquation,
+				blendSrc: THREE.OneFactor,
+				blendDst: THREE.OneFactor,
+				blendEquationAlpha: THREE.AddEquation,
+				blendSrcAlpha: THREE.ZeroFactor,
+				blendDstAlpha: THREE.OneFactor,
 				depthWrite: false,
+				side: THREE.DoubleSide,
 				polygonOffset: true,
 				polygonOffsetFactor: -2,
 				polygonOffsetUnits: -4,
 				toneMapped: false,
 			});
+			const mesh = new THREE.Mesh(this.quadGeo, mat);
+			mesh.scale.set(1, width, height);
+			mesh.renderOrder = order;
+			mesh.layers.set(layer);
+			holder.add(mesh);
+			built.ownedMaterials.push(mat);
+			return mat;
+		};
+		const whenLoaded = (name: string, apply: (t: THREE.Texture) => void) =>
+			this.loadLightTexture(name).then((t) => {
+				if (!t || this.built !== built) return;
+				apply(t);
+				this.onInvalidate();
+			});
 
-		const shape = mkMat(this.fallbackShape);
-		const shapeMesh = new THREE.Mesh(this.quadGeo, shape);
-		shapeMesh.scale.set(1, width, height);
-		shapeMesh.renderOrder = 2;
-		holder.add(shapeMesh);
-		built.ownedMaterials.push(shape);
-
-		const shapeName = materialName(el.props.Shape);
-		if (shapeName) this.loadLightTexture(shapeName).then((t) => t && this.built === built && ((shape.map = t), (shape.needsUpdate = true), this.onInvalidate()));
-
+		let fill: THREE.MeshBasicMaterial | null = null;
 		let detail: THREE.MeshBasicMaterial | null = null;
 		const detailName = materialName(el.props.Detail);
 		if (detailName) {
-			const d = mkMat(this.fallbackShape);
-			d.visible = false;
-			const detailMesh = new THREE.Mesh(this.quadGeo, d);
-			detailMesh.scale.set(1, width, height);
-			detailMesh.position.x = 0.02;
-			detailMesh.renderOrder = 2;
-			holder.add(detailMesh);
-			built.ownedMaterials.push(d);
-			detail = d;
-			this.loadLightTexture(detailName).then((t) => t && this.built === built && ((d.map = t), (d.visible = true), (d.needsUpdate = true), this.onInvalidate()));
+			const f = (fill = quad(this.fallbackShape, true, quadOrder));
+			const d = (detail = quad(this.fallbackShape, false, quadOrder + 1));
+			f.visible = d.visible = false;
+			whenLoaded(detailName, (t) => {
+				f.map = d.map = t;
+				f.visible = d.visible = true;
+				f.needsUpdate = d.needsUpdate = true;
+			});
 		}
 
-		const glowMat = new THREE.SpriteMaterial({ map: this.glowTex, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true, toneMapped: false });
-		const glow = new THREE.Sprite(glowMat);
-		glow.position.x = bloomOffset;
-		glow.renderOrder = 3;
-		if (el.props.DrawLightPoints === false) glow.visible = false;
-		holder.add(glow);
-		built.ownedMaterials.push(glowMat);
+		const shape = quad(this.fallbackShape, false, quadOrder + 2);
+		const bloom = quad(this.fallbackShape, false, 2, LAYER_BLOOM);
+		const shapeName = materialName(el.props.Shape);
+		if (shapeName)
+			whenLoaded(shapeName, (t) => {
+				shape.map = bloom.map = t;
+				shape.needsUpdate = bloom.needsUpdate = true;
+			});
+
+		const sprite = (kind: "sprite" | "flare", subtract: boolean, order: number, at?: THREE.Vector3) => {
+			const mat = new THREE.SpriteMaterial({
+				map: kind === "flare" ? this.flareTex : this.spriteTex,
+				color: 0x000000,
+				transparent: true,
+				blending: THREE.CustomBlending,
+				blendEquation: subtract ? THREE.ReverseSubtractEquation : THREE.AddEquation,
+				blendSrc: THREE.OneFactor,
+				blendDst: THREE.OneFactor,
+				blendEquationAlpha: THREE.AddEquation,
+				blendSrcAlpha: THREE.ZeroFactor,
+				blendDstAlpha: THREE.OneFactor,
+				depthWrite: false,
+				depthTest: false, // $ignorez
+				toneMapped: false,
+			});
+			(kind === "flare" ? this.flareMats : this.spriteMats).add(mat);
+			const sp = new THREE.Sprite(mat);
+			if (at) sp.position.copy(at);
+			else sp.position.x = bloomOffset;
+			sp.renderOrder = order;
+			holder.add(sp);
+			built.ownedMaterials.push(mat);
+			return sp;
+		};
+
+		const points = el.props.DrawLightPoints !== false;
+		// LightMatrix: extra glow points, given as (right, forward, up) offsets.
+		const rawMatrix = el.props.LightMatrix as unknown;
+		const matrixPoints = (Array.isArray(rawMatrix) ? rawMatrix : rawMatrix && typeof rawMatrix === "object" ? Object.values(rawMatrix) : [])
+			.filter((v): v is { x: number; y: number; z: number } => !!v && typeof v === "object" && typeof (v as any).x === "number")
+			.map((v) => new THREE.Vector3(bloomOffset + (Number(v.y) || 0), -(Number(v.x) || 0), Number(v.z) || 0));
 
 		parent.add(holder);
-		built.lights2d.push({ index: el.index, holder, shape, detail, glow, glowMat, scale });
+		built.lights2d.push({
+			index: el.index,
+			holder,
+			scale,
+			matrixScale: Number(el.props.LightMatrixScaleMultiplier) || 1,
+			fill,
+			detail,
+			shape,
+			bloom,
+			radius: Math.max(width, height) * 0.5,
+			subOuter: points ? sprite("sprite", true, spriteOrder) : null,
+			subMid: points ? sprite("sprite", true, spriteOrder + 1) : null,
+			matrixSub: points ? matrixPoints.map((at) => sprite("sprite", true, spriteOrder + 2, at)) : [],
+			addWide: points ? sprite("sprite", false, spriteOrder + 3) : null,
+			addFlare: points ? sprite("flare", false, spriteOrder + 4) : null,
+			matrixAdd: points ? matrixPoints.map((at) => sprite("flare", false, spriteOrder + 5, at)) : [],
+		});
 	}
 
 	/** A 2D light's Shape/Detail: a .png, or a .vmt naming a texture. */
@@ -523,18 +768,28 @@ export class Viewer3D {
 		const mi = matches[(el.meshSubIndex ?? 1) - 1];
 		if (mi === undefined) return;
 
-		const mat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
-		const mesh = new THREE.Mesh(src.geometries[mi], mat);
-		mesh.position.set(el.position.x, el.position.y, el.position.z);
-		mesh.quaternion.copy(angleQuat(el.angle.p, el.angle.y, el.angle.r));
-		const s = el.props.Scale as unknown;
-		if (typeof s === "number") mesh.scale.setScalar(s);
-		else if (s && typeof s === "object" && "x" in s) mesh.scale.set(Number((s as any).x) || 1, Number((s as any).y) || 1, Number((s as any).z) || 1);
-		mesh.renderOrder = 2;
-		mesh.visible = false;
-		parent.add(mesh);
-		built.ownedMaterials.push(mat);
-		built.lightMeshes.push({ index: el.index, mesh, mat });
+		// light_mesh.lua: the mesh is drawn in its DrawColor, alpha-blended by
+		// intensity ("photon/common/glow"), before the model's translucent
+		// parts; the bloom pass draws it again in DrawColor and BloomColor.
+		const mk = (layer: number, order: number, opaque: boolean) => {
+			const mat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: !opaque, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+			const mesh = new THREE.Mesh(src.geometries[mi], mat);
+			mesh.position.set(el.position.x, el.position.y, el.position.z);
+			mesh.quaternion.copy(angleQuat(el.angle.p, el.angle.y, el.angle.r));
+			const s = el.props.Scale as unknown;
+			if (typeof s === "number") mesh.scale.setScalar(s);
+			else if (s && typeof s === "object" && "x" in s) mesh.scale.set(Number((s as any).x) || 1, Number((s as any).y) || 1, Number((s as any).z) || 1);
+			mesh.renderOrder = order;
+			mesh.layers.set(layer);
+			mesh.visible = false;
+			parent.add(mesh);
+			built.ownedMaterials.push(mat);
+			return { mesh, mat };
+		};
+		const draw = mk(0, 0.5, false);
+		const source = mk(LAYER_MESH_SRC, 0, false);
+		const bloom = mk(LAYER_BLOOM, 1, true);
+		built.lightMeshes.push({ index: el.index, meshes: [draw.mesh, source.mesh, bloom.mesh], draw: draw.mat, source: source.mat, bloom: bloom.mat });
 	}
 
 	private buildSub(built: Built, el: CompiledElement, slotMeshes: Map<number, THREE.Mesh[]>) {
@@ -595,6 +850,25 @@ export class Viewer3D {
 
 	// ---- per-frame ----------------------------------------------------------
 
+	/** Set `target` to a state layer's colour at `intensity`, plus `white` on
+	 * every channel, clamped the way an 8-bit vertex colour is. */
+	private setLayer(target: THREE.Color, pair: BlendPair | undefined, intensity: number, white = 0, gain = 1) {
+		if (!pair) {
+			target.setRGB(0, 0, 0);
+			return;
+		}
+		const c = layerColor(pair, intensity, this.tmpC);
+		const ch = (v: number) => Math.min(255, Math.max(0, v + white)) / 255;
+		target.setRGB(ch(c.r), ch(c.g), ch(c.b), THREE.SRGBColorSpace).multiplyScalar(gain);
+	}
+
+	private setSprite(sprite: THREE.Sprite, pair: BlendPair | undefined, intensity: number, size: number, alpha = 1) {
+		sprite.visible = !!pair && size > 0.001;
+		if (!sprite.visible) return;
+		sprite.scale.setScalar(size);
+		this.setLayer(sprite.material.color, pair, intensity, 0, alpha);
+	}
+
 	draw(states: Record<number, ResolvedState>, boneAngles: Record<number, number>) {
 		this.controls.update();
 		const built = this.built;
@@ -607,32 +881,84 @@ export class Viewer3D {
 			}
 			this.root.updateMatrixWorld(true);
 
+			this.updateRayTracing(built);
+			const rt = this.rayTraced;
+
+			// Opaque model parts hide lit surfaces in the bloom pass too.
+			for (const m of built.modelMeshes) {
+				if ((m.material as THREE.Material).transparent) m.layers.disable(LAYER_OCCLUDER);
+				else m.layers.enable(LAYER_OCCLUDER);
+			}
+
 			for (const l of built.lights2d) {
 				const s = states[l.index];
-				const on = !!s && s.intensity > 0.004;
+				const i = s ? Math.min(1, Math.max(0, s.intensity)) : 0;
+				const layers = s?.layers;
+				let viewDot = 0;
+				if (i > 0.004 && layers) {
+					// light_2d.lua DoPreRender: ViewDot, how squarely the light
+					// faces the eye. A light facing away is not drawn at all.
+					l.holder.getWorldPosition(this.tmpV);
+					this.tmpF.set(1, 0, 0).transformDirection(l.holder.matrixWorld);
+					viewDot = this.tmpF.dot(this.tmpV.subVectors(this.camera.position, this.tmpV).normalize());
+				}
+				if (rt && i > 0.004 && layers) {
+					// The light itself shines whichever way the camera looks.
+					this.setLayer(this.tmpCol, layers.inner ?? layers.shape, i);
+					l.holder.getWorldPosition(this.tmpV).addScaledVector(this.tmpF, 0.3);
+					this.addRtLight(this.tmpV, this.tmpF, this.tmpCol, RT_POWER * l.scale * l.scale, 1, l.radius);
+				}
+				const on = viewDot > 0;
 				l.holder.visible = on;
-				if (!on) continue;
-				const k = s.intensity * LIGHT_GAIN;
-				l.shape.color.setRGB(s.color.r / 255, s.color.g / 255, s.color.b / 255, THREE.SRGBColorSpace).multiplyScalar(k);
-				// The detail layer is the emitter itself: hotter, pulled towards white.
-				if (l.detail) l.detail.color.setRGB((s.color.r * 5 + 255) / 1530, (s.color.g * 5 + 255) / 1530, (s.color.b * 5 + 255) / 1530, THREE.SRGBColorSpace).multiplyScalar(k * 0.7);
+				if (!on || !layers) continue;
 
-				// cl_render_light_2d.lua: glow sprites scale with how squarely the
-				// light faces the eye (ViewDot ^ 1.5) and with Scale * Intensity.
-				l.holder.getWorldPosition(this.tmpV);
-				this.tmpF.set(1, 0, 0).transformDirection(l.holder.matrixWorld);
-				const viewDot = Math.max(0, this.tmpF.dot(this.tmpV.subVectors(this.camera.position, this.tmpV).normalize()));
-				const size = GLOW_SIZE * l.scale * s.intensity * Math.pow(viewDot, 1.5) * 1.3;
-				l.glow.scale.setScalar(Math.max(0.0001, size));
-				l.glowMat.color.setRGB(s.color.r / 255, s.color.g / 255, s.color.b / 255, THREE.SRGBColorSpace).multiplyScalar(GLOW_GAIN);
-				l.glowMat.opacity = Math.min(1, viewDot * 1.5);
+				if (l.fill) this.setLayer(l.fill.color, layers.fill, i);
+				// SourceDetailColor runs half again as intense, plus overexposure.
+				if (l.detail) this.setLayer(l.detail.color, layers.detail, Math.min(1, i * 1.5), DETAIL_WHITE * i);
+				this.setLayer(l.shape.color, layers.shape, i);
+				l.bloom.color.copy(l.shape.color);
+
+				if (!l.subOuter) continue;
+				const subDot = Math.pow(viewDot, 1.2) * 0.9;
+				const addDot = Math.pow(viewDot, 1.5) * 1.3;
+				const k = l.scale * i;
+				this.setSprite(l.subOuter, layers.glow, i, SUB_OUTER_SIZE * k * subDot);
+				this.setSprite(l.subMid!, layers.mid, i, SUB_MID_SIZE * k * subDot);
+				this.setSprite(l.addWide!, layers.inner, i, ADD_WIDE_SIZE * k * addDot, ADD_WIDE_ALPHA);
+				this.setSprite(l.addFlare!, layers.inner, i, ADD_FLARE_SIZE * k * addDot);
+				for (const sp of l.matrixSub) this.setSprite(sp, layers.glow, i, SUB_OUTER_SIZE * k * l.matrixScale * subDot);
+				for (const sp of l.matrixAdd) this.setSprite(sp, layers.inner, i, ADD_FLARE_SIZE * k * l.matrixScale * addDot);
 			}
 
 			for (const l of built.lightMeshes) {
 				const s = states[l.index];
-				const on = !!s && s.intensity > 0.004;
-				l.mesh.visible = on;
-				if (on) l.mat.color.setRGB(s.color.r / 255, s.color.g / 255, s.color.b / 255, THREE.SRGBColorSpace).multiplyScalar(s.intensity * LIGHT_GAIN);
+				const i = s ? Math.min(1, Math.max(0, s.intensity)) : 0;
+				const on = i > 0.004 && !!s?.layers;
+				for (const m of l.meshes) m.visible = on;
+				if (!on) continue;
+				this.setLayer(l.draw.color, s.layers!.draw, i, MESH_WHITE * i);
+				l.source.color.copy(l.draw.color);
+				l.draw.opacity = l.source.opacity = i;
+				this.setLayer(l.bloom.color, s.layers!.bloom, i);
+				if (rt) {
+					const g = l.meshes[0].geometry;
+					if (!g.boundingSphere) g.computeBoundingSphere();
+					this.tmpV.copy(g.boundingSphere!.center).applyMatrix4(l.meshes[0].matrixWorld);
+					const radius = g.boundingSphere!.radius * l.meshes[0].scale.x;
+					this.addRtLight(this.tmpV, this.tmpF.set(0, 1, 0), l.bloom.color, RT_POWER * Math.max(1, radius * radius * 0.5), 0, radius);
+				}
+			}
+			if (rt) {
+				// A beam: what a rotating beacon actually throws around.
+				for (const p of built.projected) {
+					const s = states[p.index];
+					if (!s || s.intensity <= 0.004) continue;
+					this.tmpCol.setRGB(s.color.r / 255, s.color.g / 255, s.color.b / 255, THREE.SRGBColorSpace).multiplyScalar(Math.min(1, s.intensity));
+					p.node.getWorldPosition(this.tmpV);
+					this.tmpF.set(1, 0, 0).transformDirection(p.node.matrixWorld);
+					this.addRtLight(this.tmpV, this.tmpF, this.tmpCol, RT_POWER * 6, 5, 1.5);
+				}
+				this.commitRtLights();
 			}
 
 			for (const sub of built.subs) {

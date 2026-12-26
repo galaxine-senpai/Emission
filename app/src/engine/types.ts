@@ -105,9 +105,31 @@ export type RawSequenceValue =
 
 // ===== Compiled runtime model =====
 
+/** A PhotonBlendColor: the colour runs From -> To as intensity goes 0 -> 1. */
+export interface BlendPair {
+	from: RGB;
+	to: RGB;
+}
+
+/** The separate colours Photon 2 draws a lit element with (light_2d.lua's
+ * and light_mesh.lua's state fields). The 3D view draws each as its own
+ * layer; a state that omits one leaves the element's previous colour for
+ * that layer in place, as PhotonElementColor:SetTarget does. */
+export interface StateLayers {
+	fill?: BlendPair; // SourceFillColor: subtracted under the detail quad
+	glow?: BlendPair; // GlowColor: outer subtractive sprite
+	mid?: BlendPair; // SubtractiveMid: inner subtractive sprite
+	inner?: BlendPair; // InnerGlowColor: additive glow sprites
+	shape?: BlendPair; // ShapeGlowColor: shape quad, and what blooms
+	detail?: BlendPair; // SourceDetailColor: detail quad
+	draw?: BlendPair; // Mesh DrawColor
+	bloom?: BlendPair; // Mesh BloomColor
+}
+
 export interface ResolvedState {
 	name: string;
 	color: RGB;
+	layers?: StateLayers;
 	intensity: number;
 	transitions: boolean;
 	gainFactor: number;

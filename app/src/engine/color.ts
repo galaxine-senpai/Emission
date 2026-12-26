@@ -1,4 +1,4 @@
-import type { RGB, RawState, ResolvedState, BoneStateDef } from "./types";
+import type { RGB, RawState, ResolvedState, BoneStateDef, BlendPair, StateLayers } from "./types";
 
 const FALLBACK: RGB = { r: 160, g: 160, b: 160 };
 
@@ -53,6 +53,54 @@ function clampRGB(c: RGB): RGB {
 	};
 }
 
+const isRGB = (v: any): v is RGB => !!v && typeof v.r === "number" && typeof v.g === "number" && typeof v.b === "number";
+
+function blendPair(v: unknown): BlendPair | undefined {
+	const o = v as any;
+	if (!o || typeof o !== "object") return undefined;
+	if (isRGB(o.To)) return { from: isRGB(o.From) ? { r: o.From.r, g: o.From.g, b: o.From.b } : { r: o.To.r, g: o.To.g, b: o.To.b }, to: { r: o.To.r, g: o.To.g, b: o.To.b } };
+	// A plain Color / PhotonColor: no blend, the same colour at any intensity.
+	if (isRGB(o)) return { from: { r: o.r, g: o.g, b: o.b }, to: { r: o.r, g: o.g, b: o.b } };
+	return undefined;
+}
+
+const LAYER_FIELDS: Array<[keyof StateLayers, string]> = [
+	["fill", "SourceFillColor"],
+	["glow", "GlowColor"],
+	["mid", "SubtractiveMid"],
+	["inner", "InnerGlowColor"],
+	["shape", "ShapeGlowColor"],
+	["detail", "SourceDetailColor"],
+	["draw", "DrawColor"],
+	["bloom", "BloomColor"],
+];
+
+function materialRef(v: unknown): string | undefined {
+	if (typeof v === "string") return v;
+	const o = v as any;
+	const n = o && typeof o === "object" ? (o.MaterialName ?? o.Name) : undefined;
+	return typeof n === "string" ? n : undefined;
+}
+
+function stateLayers(raw: RawState | undefined): StateLayers | undefined {
+	if (!raw) return undefined;
+	let out: StateLayers | undefined;
+	for (const [key, field] of LAYER_FIELDS) {
+		const pair = blendPair(raw[field]);
+		if (pair) (out ??= {})[key] = pair;
+	}
+	return out;
+}
+
+/** PhotonBlendColor.ComputeIntensityEx: the colour at `intensity`, 0-255 per
+ * channel (not clamped). */
+export function layerColor(pair: BlendPair, intensity: number, out: RGB): RGB {
+	out.r = (pair.from.r + (pair.to.r - pair.from.r) * intensity) * intensity;
+	out.g = (pair.from.g + (pair.to.g - pair.from.g) * intensity) * intensity;
+	out.b = (pair.from.b + (pair.to.b - pair.from.b) * intensity) * intensity;
+	return out;
+}
+
 /**
  * `templateDefaults` are the ELEMENT's own IntensityGainFactor/LossFactor
  * (from its Template, e.g. a halogen template commonly sets these to tune
@@ -71,6 +119,9 @@ export function resolveState(
 	return {
 		name,
 		color: representativeColor(raw),
+		layers: stateLayers(raw),
+		drawMaterial: materialRef(raw?.DrawMaterial),
+		bloomMaterial: materialRef(raw?.BloomMaterial),
 		intensity,
 		transitions: Boolean(raw?.IntensityTransitions),
 		gainFactor:

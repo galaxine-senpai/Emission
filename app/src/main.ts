@@ -15,6 +15,9 @@ import { compileComponent } from "./engine/compiler";
 import { getDefaultLightStatesByGroup } from "./lua/loader";
 import { ComponentPlayer } from "./engine/player";
 import { LightbarRenderer } from "./render/canvas";
+import { Viewer3D, type ModelStatus } from "./render/viewer3d";
+import { resetAssetCaches } from "./render/sourceAssets";
+import { setRemoteAssetsAllowed } from "./source/assets";
 import { STANDARD_CHANNELS, type CompiledComponent } from "./engine/types";
 import { renderPatternEditor } from "./ui/patternEditor";
 import { renderCodeEditor } from "./ui/codeEditor";
@@ -24,9 +27,9 @@ import { createBlankComponent } from "./engine/blank";
 const app = document.getElementById("app")!;
 app.innerHTML = `
   <div class="topbar">
-    <h1>P2 Lightbar Sim</h1>
-    <span class="attribution">Unofficial fan tool &middot; built-in patterns are read from the real
-      <a href="https://github.com/photonle/Photon-v2" target="_blank" rel="noopener">Photon 2</a> component library (MIT) &middot; not affiliated with Photon Lighting Group</span>
+    <h1>Emission</h1>
+    <span class="attribution">Unofficial fan tool &middot; patterns are read from the real
+      <a href="https://github.com/photonle/Photon-v2" target="_blank" rel="noopener">Photon 2</a> component library (MIT) &middot; 3D models and textures &copy; Photon and their respective authors, from the <a href="https://github.com/photonle/Photon-v2" target="_blank" rel="noopener">Photon 2</a> and <a href="https://github.com/photonle/Photon" target="_blank" rel="noopener">Photon 1</a> repositories &middot; not affiliated with Photon Lighting Group</span>
   </div>
   <div class="layout">
     <div class="panel" id="library-panel">
@@ -48,11 +51,32 @@ app.innerHTML = `
       <div class="viewer-header">
         <h2 id="viewer-title">Select a lightbar</h2>
         <div class="meta" id="viewer-meta"></div>
+        <div class="view-switch" role="group" aria-label="Viewer mode">
+          <button id="view-3d" data-view="3d">3D</button>
+          <button id="view-2d" data-view="2d">Schematic</button>
+        </div>
       </div>
-      <div class="viewer-canvas-wrap"><canvas id="canvas"></canvas><div id="viewer-message" hidden></div></div>
+      <div class="viewer-canvas-wrap">
+        <canvas id="canvas"></canvas>
+        <div id="view3d"></div>
+        <div id="viewer-message" hidden></div>
+        <div id="model-status" hidden></div>
+        <div id="model-consent" hidden>
+          <strong>Show the real 3D model?</strong>
+          <p>This component's model is not one of those shipped with Emission. Allowing this downloads the files it needs from the Photon 2 repository on GitHub and keeps them in this browser's cache.</p>
+          <div class="row">
+            <button id="consent-allow" class="primary">Download models</button>
+            <button id="consent-skip">Lights only</button>
+          </div>
+        </div>
+      </div>
       <div class="viewer-toolbar">
         <button id="play-pause">Pause</button>
         <button id="reset-dash">Reset dashboard</button>
+        <button id="reset-view">Reset view</button>
+        <label id="rt-toggle" class="rt-toggle" title="Experimental: lit elements light the model and the ground, with ray-traced shadows. Heavy on the GPU."><input type="checkbox" id="rt-enabled" /> Ray-traced lighting <span class="rt-tag">experimental</span></label>
+        <label id="glow-toggle" class="rt-toggle" title="How a light's glow is drawn. Bloom spreads the light smoothly. Photon sprites are the flat glow discs the game itself draws.">Glow <select id="glow-style"><option value="bloom">Bloom</option><option value="sprites">Photon sprites</option></select></label>
+        <span id="gpu-label" class="gpu-label" hidden></span>
         <span class="spacer"></span>
         <span id="fps-label" style="font-size:11px;color:var(--text-dim);"></span>
       </div>
@@ -103,6 +127,134 @@ function invalidate() {
 
 const canvas = document.getElementById("canvas") as HTMLCanvasElement;
 renderer = new LightbarRenderer(canvas);
+
+// ===== Viewer mode (3D model / 2D schematic) =====
+const LS_VIEW = "emission.view";
+let viewMode: "3d" | "2d" = "3d";
+try {
+	if (localStorage.getItem(LS_VIEW) === "2d") viewMode = "2d";
+} catch {
+	/* no storage */
+}
+let viewer3d: Viewer3D | null = null;
+// Dev-only handle for poking at the viewer from the console / test scripts.
+if (import.meta.env.DEV) (window as any).__emission = () => ({ viewer3d, player });
+let webglFailed = false;
+let consentDismissed = false;
+
+function ensureViewer3d(): Viewer3D | null {
+	if (viewer3d || webglFailed) return viewer3d;
+	try {
+		viewer3d = new Viewer3D(document.getElementById("view3d")!);
+		viewer3d.onInvalidate = invalidate;
+		viewer3d.onStatus = renderModelStatus;
+		viewer3d.setRayTracing((document.getElementById("rt-enabled") as HTMLInputElement | null)?.checked ?? false);
+		viewer3d.setGlowStyle(((document.getElementById("glow-style") as HTMLSelectElement | null)?.value ?? "bloom") as "bloom" | "sprites");
+		const gpu = document.getElementById("gpu-label")!;
+		const name = viewer3d.gpuName();
+		gpu.textContent = name ? `GPU: ${name}` : "";
+		gpu.title = "The graphics adapter your browser is rendering with. If this is not your dedicated card, set the browser to high performance in your OS graphics settings.";
+	} catch (e) {
+		// No WebGL (or it is blocked): fall back to the schematic for good.
+		console.warn("3D view unavailable:", e);
+		webglFailed = true;
+		viewMode = "2d";
+	}
+	return viewer3d;
+}
+
+function renderModelStatus(status: ModelStatus) {
+	const chip = document.getElementById("model-status")!;
+	const consent = document.getElementById("model-consent")!;
+	const show3d = viewMode === "3d";
+	consent.hidden = !(show3d && status.kind === "needs-consent" && !consentDismissed);
+	let text = "";
+	if (status.kind === "loading") text = "Loading model…";
+	else if (status.kind === "needs-consent") text = consentDismissed ? "Lights only — model downloads are off" : "";
+	else if (status.kind === "unavailable") text = `Lights only — ${status.model.split("/").pop()} is not in the Photon repositories (Workshop content)`;
+	else if (status.kind === "none" && current) text = "Lights only — this component has no model of its own (it mounts on a vehicle)";
+	chip.textContent = text;
+	chip.hidden = !show3d || text === "";
+}
+
+function applyViewMode() {
+	if (viewMode === "3d" && !ensureViewer3d()) viewMode = "2d";
+	const is3d = viewMode === "3d";
+	document.getElementById("view3d")!.hidden = !is3d;
+	canvas.hidden = is3d;
+	document.getElementById("view-3d")!.classList.toggle("active", is3d);
+	document.getElementById("view-2d")!.classList.toggle("active", !is3d);
+	(document.getElementById("view-3d") as HTMLButtonElement).disabled = webglFailed;
+	(document.getElementById("reset-view") as HTMLButtonElement).hidden = !is3d;
+	document.getElementById("rt-toggle")!.hidden = !is3d;
+	document.getElementById("glow-toggle")!.hidden = !is3d;
+	const gpuLabel = document.getElementById("gpu-label")!;
+	gpuLabel.hidden = !is3d || gpuLabel.textContent === "";
+	if (is3d) {
+		viewer3d!.resize();
+		viewer3d!.setComponent(current);
+	} else {
+		renderer!.resize();
+	}
+	renderModelStatus(viewer3d?.getStatus() ?? { kind: "none" });
+	updateViewerMessage();
+	invalidate();
+}
+
+function setViewMode(mode: "3d" | "2d") {
+	viewMode = mode;
+	try {
+		localStorage.setItem(LS_VIEW, mode);
+	} catch {
+		/* no storage */
+	}
+	applyViewMode();
+}
+
+document.getElementById("view-3d")!.addEventListener("click", () => setViewMode("3d"));
+document.getElementById("view-2d")!.addEventListener("click", () => setViewMode("2d"));
+document.getElementById("reset-view")!.addEventListener("click", () => viewer3d?.frame());
+const glowSelect = document.getElementById("glow-style") as HTMLSelectElement;
+try {
+	if (localStorage.getItem("emission.glow") === "sprites") glowSelect.value = "sprites";
+} catch {
+	/* no storage */
+}
+glowSelect.addEventListener("change", () => {
+	try {
+		localStorage.setItem("emission.glow", glowSelect.value);
+	} catch {
+		/* no storage */
+	}
+	viewer3d?.setGlowStyle(glowSelect.value as "bloom" | "sprites");
+});
+const rtBox = document.getElementById("rt-enabled") as HTMLInputElement;
+const applyRayTracing = () => {
+	viewer3d?.setRayTracing(rtBox.checked);
+};
+try {
+	rtBox.checked = localStorage.getItem("emission.raytraced") === "1";
+} catch {
+	/* no storage */
+}
+applyRayTracing();
+rtBox.addEventListener("change", () => {
+	try {
+		localStorage.setItem("emission.raytraced", rtBox.checked ? "1" : "0");
+	} catch {
+		/* no storage */
+	}
+	applyRayTracing();
+});
+document.getElementById("consent-allow")!.addEventListener("click", () => {
+	setRemoteAssetsAllowed(true);
+	resetAssetCaches();
+	viewer3d?.setComponent(current);
+});
+document.getElementById("consent-skip")!.addEventListener("click", () => {
+	consentDismissed = true;
+	renderModelStatus(viewer3d?.getStatus() ?? { kind: "none" });
+});
 
 // ===== Library list =====
 function renderCategoryFilters() {
@@ -228,6 +380,7 @@ export function setComponent(compiled: CompiledComponent) {
 	current = compiled;
 	player = new ComponentPlayer(compiled);
 	renderer!.setComponent(compiled);
+	if (viewMode === "3d") viewer3d?.setComponent(compiled);
 
 	document.getElementById("viewer-title")!.textContent = compiled.title;
 	const metaParts = [compiled.category];
@@ -243,27 +396,30 @@ export function setComponent(compiled: CompiledComponent) {
 		warnEl.style.display = "none";
 	}
 
-	// Components that compile to no drawable element -- either because every
-	// element is a non-drawn type (Sound/Sub/Sequence/Virtual/...) or because
-	// every light element is parented to a bone this viewer doesn't
-	// position -- get an explanation instead of a blank canvas.
+	updateViewerMessage();
+
+	renderLibraryList();
+	renderTab();
+}
+
+/** The schematic can't place some components at all (every light is on a
+ * bone, or the element types aren't drawable); explain rather than show a
+ * blank canvas. The 3D view handles those, so the note is 2D-only. */
+function updateViewerMessage() {
 	const msgEl = document.getElementById("viewer-message")!;
-	const els = compiled.elements;
-	if (els.length > 0 && !els.some((e) => e.isVisual)) {
+	const els = current?.elements ?? [];
+	if (viewMode === "2d" && els.length > 0 && !els.some((e) => e.isVisual)) {
 		const drawGroups = new Set(["2D", "Mesh", "Projected"]);
 		const hasDrawableType = els.some((e) => drawGroups.has(e.templateGroup));
 		const otherTypes = [...new Set(els.map((e) => e.templateGroup).filter((g) => g && g !== "Bone" && !drawGroups.has(g)))];
 		msgEl.textContent =
 			hasDrawableType && otherTypes.length === 0
-				? `No 2D representation. Every light on this component is parented to a bone (an aimed, articulated, or rotating mount), and this viewer doesn't track bone positions. The Dashboard, Segments, Code, and Export tabs still work.`
-				: `No 2D representation. This component's elements (${[...new Set(els.map((e) => e.templateGroup).filter(Boolean))].join(", ")}) are types the schematic viewer doesn't draw. The Dashboard, Segments, Code, and Export tabs still work.`;
+				? `No schematic for this one: every light is parented to a bone (an aimed, articulated, or rotating mount), which only the 3D view tracks.`
+				: `No schematic for this one: its elements (${[...new Set(els.map((e) => e.templateGroup).filter(Boolean))].join(", ")}) are types the 2D view doesn't draw. The Dashboard, Segments, Code, and Export tabs still work.`;
 		msgEl.hidden = false;
 	} else {
 		msgEl.hidden = true;
 	}
-
-	renderLibraryList();
-	renderTab();
 }
 
 function escapeHtml(s: string): string {
@@ -443,6 +599,7 @@ async function boot() {
 	renderCategoryFilters();
 	renderLibraryList();
 	renderUpdateStatus();
+	applyViewMode();
 
 	if (updatesEnabled()) runCheck();
 }
@@ -589,6 +746,7 @@ document.getElementById("reset-dash")!.addEventListener("click", () => {
 
 window.addEventListener("resize", () => {
 	renderer?.resize();
+	if (viewMode === "3d") viewer3d?.resize();
 	invalidate();
 });
 
@@ -609,7 +767,8 @@ function loop(t: number) {
 	if (player && renderer && (playing || needsRender)) {
 		if (playing) player.advance(dt);
 		const states = player.getElementStates();
-		renderer.draw(states);
+		if (viewMode === "3d" && viewer3d) viewer3d.draw(states, player.getBoneAngles(), player.simTimeMs / 1000);
+		else renderer.draw(states);
 		needsRender = false;
 	}
 	requestAnimationFrame(loop);

@@ -149,8 +149,10 @@ function applyFeatures(raw: RawComponent): RawComponent {
 	const virtualOutputs = c.VirtualOutputs as Record<string, unknown[]>;
 
 	if (features.AutomaticHeadlights) {
+		// First satisfied entry wins (see player.ts), so PARKING -- whose
+		// conditions are a superset of HEADLIGHTS' -- has to come first. Matches
+		// upstream SetupAutomaticVehicleLighting as of Photon 2 6d9ef86.
 		virtualOutputs["Vehicle.AutomaticLighting"] = [
-			{ Mode: "HEADLIGHTS", Conditions: { "Vehicle.Ambient": ["DARK"], "Vehicle.Lights": ["AUTO"] } },
 			{
 				Mode: "PARKING",
 				Conditions: {
@@ -160,6 +162,7 @@ function applyFeatures(raw: RawComponent): RawComponent {
 					"Vehicle.Transmission": ["PARK"],
 				},
 			},
+			{ Mode: "HEADLIGHTS", Conditions: { "Vehicle.Ambient": ["DARK"], "Vehicle.Lights": ["AUTO"] } },
 			{ Mode: "DRL", Conditions: { "Vehicle.Transmission": ["DRIVE", "REVERSE"], "Vehicle.Lights": ["AUTO"] } },
 		];
 		priorities["Vehicle.AutomaticLighting"] = 21;
@@ -421,6 +424,29 @@ export function compileComponent(rawInput: RawComponent, opts: CompileOptions = 
 		const isBoneParented = overrides.BoneParent !== undefined;
 		const isVisual = (group === "2D" || group === "Mesh" || group === "Projected") && !isBoneParented;
 
+		// Mesh elements name the model mesh they light up in positional
+		// slot 4: a material name, or { materialName, nthMeshWithIt }.
+		let meshName = typeof props.MeshName === "string" ? (props.MeshName as string) : undefined;
+		let meshSubIndex = typeof props.MeshSubIndex === "number" ? (props.MeshSubIndex as number) : 1;
+		const slot4 = (elRaw as unknown[])[3];
+		if (group === "Mesh" && meshName === undefined) {
+			if (typeof slot4 === "string") meshName = slot4;
+			else if (Array.isArray(slot4) && typeof slot4[0] === "string") {
+				meshName = slot4[0];
+				if (typeof slot4[1] === "number") meshSubIndex = slot4[1];
+			}
+		}
+
+		// Sub elements swap a model material slot per state.
+		let subMaterials: Record<string, string> | undefined;
+		if (group === "Sub") {
+			subMaterials = {};
+			for (const [name, state] of Object.entries(statePool)) {
+				const m = (state as Record<string, unknown> | undefined)?.Material;
+				if (typeof m === "string") subMaterials[name] = m;
+			}
+		}
+
 		elements.push({
 			index,
 			templateGroup: group,
@@ -431,6 +457,9 @@ export function compileComponent(rawInput: RawComponent, opts: CompileOptions = 
 			states,
 			boneStates,
 			isVisual,
+			meshName,
+			meshSubIndex,
+			subMaterials,
 		});
 	});
 
@@ -536,7 +565,9 @@ export function compileComponent(rawInput: RawComponent, opts: CompileOptions = 
 			const assignments: Record<string, InputAssignment> = {};
 			if (typeof modeVal === "string") {
 				Object.assign(assignments, expandPattern(modeVal));
-			} else if (isPlainObject(modeVal)) {
+			} else if (isPlainObject(modeVal) || Array.isArray(modeVal)) {
+				// `{ "PATTERN" }` arrives as a JS array (dense 1..n Lua table,
+				// possibly with named keys attached); Object.entries walks both.
 				for (const [key, val] of Object.entries(modeVal)) {
 					if (/^\d+$/.test(key)) {
 						const { value, order } = unwrapPositional(val);

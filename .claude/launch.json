@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "p2-lightbar-sim",
+      "name": "emission",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "app", "run", "dev:web", "--", "--host"],
       "port": 5173

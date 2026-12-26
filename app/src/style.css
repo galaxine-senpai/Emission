@@ -257,6 +257,98 @@ body {
 	display: block;
 }
 
+.viewer-canvas-wrap canvas[hidden],
+#view3d[hidden] {
+	display: none;
+}
+
+#view3d {
+	position: absolute;
+	inset: 0;
+}
+
+#view3d canvas {
+	cursor: grab;
+	touch-action: none;
+}
+
+#view3d canvas:active {
+	cursor: grabbing;
+}
+
+.viewer-header {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: center;
+	column-gap: 12px;
+}
+
+.viewer-header h2,
+.viewer-header .meta {
+	grid-column: 1;
+}
+
+.view-switch {
+	grid-column: 2;
+	grid-row: 1 / span 2;
+	display: flex;
+}
+
+.view-switch button {
+	border-radius: 0;
+	padding: 5px 12px;
+	font-size: 12px;
+}
+
+.view-switch button:first-child {
+	border-radius: 6px 0 0 6px;
+}
+
+.view-switch button:last-child {
+	border-radius: 0 6px 6px 0;
+	border-left: 0;
+}
+
+#model-status {
+	position: absolute;
+	left: 12px;
+	bottom: 10px;
+	max-width: calc(100% - 24px);
+	padding: 4px 9px;
+	border-radius: 6px;
+	background: rgba(10, 11, 14, 0.72);
+	border: 1px solid var(--border);
+	color: var(--text-dim);
+	font-size: 11.5px;
+	pointer-events: none;
+}
+
+#model-consent {
+	position: absolute;
+	left: 50%;
+	bottom: 18px;
+	transform: translateX(-50%);
+	width: min(440px, calc(100% - 32px));
+	padding: 14px 16px;
+	border-radius: 10px;
+	background: rgba(22, 23, 26, 0.94);
+	border: 1px solid var(--border);
+	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+	font-size: 12.5px;
+	line-height: 1.5;
+}
+
+#model-consent p {
+	margin: 4px 0 10px;
+	color: var(--text-dim);
+}
+
+#model-status[hidden],
+#model-consent[hidden],
+#reset-view[hidden] {
+	display: none;
+}
+
 #viewer-message {
 	position: absolute;
 	inset: 0;
@@ -687,4 +779,39 @@ select {
 	display: flex;
 	gap: 8px;
 	justify-content: flex-end;
+}
+
+/* Ray-traced lighting toggle (3D view only) */
+.rt-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--text-dim, #9aa0aa);
+	cursor: pointer;
+	user-select: none;
+}
+.rt-toggle[hidden] {
+	display: none;
+}
+.rt-tag {
+	font-size: 10px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	padding: 1px 5px;
+	border: 1px solid currentColor;
+	border-radius: 4px;
+	opacity: 0.7;
+}
+.gpu-label {
+	font-size: 11px;
+	color: var(--text-dim, #9aa0aa);
+	opacity: 0.8;
+	max-width: 260px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.gpu-label[hidden] {
+	display: none;
 }

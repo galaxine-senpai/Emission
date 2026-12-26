@@ -1,18 +1,19 @@
-# P2 Lightbar Sim
+# Emission
 
 > [!WARNING]
 > This was <ins>***100% vibecoded***</ins> with ***moderate human overview***, this was and is a test of claude code to see the quality of work it can output. If any of this breaks just sumbit an issue and I will look into it.
 
-A tool for inspecting, simulating, and editing Photon 2 lightbar components, and
-exporting them back to Photon 2 `.lua` files.
+A tool for inspecting, simulating, and editing Photon 2 lightbar components —
+on their real 3D models — and exporting them back to Photon 2 `.lua` files.
+(Formerly "P2 Lightbar Sim".)
 
 Photon 2 (<https://github.com/photonle/Photon-v2>) is a Garry's Mod
 emergency-lighting addon whose lightbars ("components") are declarative `.lua`
 files. This tool runs that lighting logic outside the game and writes the same
 format back out. It is not a Garry's Mod addon and is not affiliated with the
-Photon Lighting Group. Only the upstream Lua component sources are bundled — no
-models, materials, or sounds — so the viewer draws stylized 2D glow shapes
-rather than reproducing in-game rendering.
+Photon Lighting Group. It ships the upstream Lua component sources and the
+models and textures those components use from the Photon repositories (see
+"3D view" and "Licensing" below); no sounds.
 
 ## Requirements
 
@@ -45,6 +46,104 @@ hashes of the bundled component sources) and runs `scripts/check-html-sinks.mjs`
 which fails the build on any `innerHTML` sink that interpolates an unescaped
 value. The result is a static bundle in `app/dist/` (git-ignored) with no
 server component; `npm run preview` serves it locally.
+
+### Desktop packages
+
+```
+cd app
+npm run dist
+```
+
+builds the bundle and packages it with electron-builder into `app/release/`
+(git-ignored): on Windows a full installer (`Emission-Setup-<version>.exe`) and
+a portable single-file build (`Emission-Portable-<version>.exe`); on Linux an
+AppImage. `.github/workflows/release.yml` does the Windows build on GitHub when
+a `v*` tag is pushed (or when run by hand) and attaches both files to a draft
+release. Only an unpacked Linux package has been built from this config so far;
+the Windows targets and the workflow have not been run.
+
+## 3D view
+
+The viewer opens in 3D: the component's actual Photon 2 model, with each
+element placed and driven the way the game does it — `2D` lights as quads at
+their authored position and angle using their real `Shape`/`Detail` textures,
+`Mesh` lights as tinted model meshes, `Sub` elements as material swaps, and
+`Bone` elements rotating the model's bones (so a rotating beacon rotates).
+Drag to orbit, scroll to zoom, right-drag to pan; **Reset view** re-frames.
+**Schematic** switches to the flat 2D view.
+
+**Lighting** follows Photon 2's own renderer (`cl_render_light_2d.lua`,
+`cl_render_bloom.lua`) rather than a generic glow. Each state's separate
+colours are used as the game uses them: two colour-subtracting halo sprites,
+two additive glow sprites sized by how squarely the light faces the camera, a
+subtractive fill under the detail quad, the detail and shape quads, mesh
+lights in their draw and bloom colours, and Photon's two-radius bloom added
+back at its default pass counts. Fades use the game's linear intensity ramp.
+What is not reproduced: the game's HDR auto-exposure, occlusion of glow
+sprites by the model, and the map's own lighting (the "overexposure" whitening
+assumes a fixed dark surrounding).
+
+**Ray-traced lighting (experimental)**, the checkbox under the view, makes lit
+elements actually light the model and a ground plane: every lit pixel fires a
+shadow ray per nearby light through a BVH of the model's opaque geometry
+(`app/src/render/rayTrace.ts`). Rotating beacons use their `Projected` beam
+elements, so the beam sweeps. It needs a real GPU; the label beside the
+checkbox shows which one the browser is using. Limits: up to 32 lights at
+once, hard shadows, no bounced light, and shadow geometry is taken in the
+model's rest pose (rotating parts cast shadows as if stationary).
+
+The models and textures come with the app, in `app/public/p2-assets/`. That
+folder holds the files the bundled components actually load (658 files, about
+33 MB): everything they reference in the
+[Photon 2](https://github.com/photonle/Photon-v2) repository, plus the Jet
+Solaris model, which is only in the
+[Photon 1](https://github.com/photonle/Photon) repository. They are Photon's
+and the model authors' work, not this project's; see "Licensing".
+
+- **Regenerating the folder.** `npm run pack-assets [photon-2-checkout]
+  [photon-1-checkout]` copies the files listed in
+  `app/scripts/bundled-assets.txt` out of local clones (defaults:
+  `photon-v2-src/` and `photon-v1-src/`, both git-ignored). Textures keep only
+  the mip level the viewer uses, vertex files lose their tangent data, and
+  everything but the PNGs is gzipped; the app unpacks on load.
+- **Anything not in the folder** (for example a model used by a component that
+  arrived through an update) can be downloaded from
+  `github.com/photonle/Photon-v2`, pinned to the commit in
+  `app/src/data/assetIndex.json`. The viewer asks first; decline and you get
+  the lights alone, floating in place.
+- **In development**, if `photon-v2-src/` holds a clone of Photon 2,
+  `npm run dev` serves models from it directly instead of from the folder.
+  `P2_SRC=/path/to/Photon-v2` points it elsewhere.
+
+About a quarter of the bundled components show lights only, by design: vehicle
+lighting components have no model of their own, and some lightbars use models
+that ship in Steam Workshop addons rather than in either Photon repository. The
+viewer says which case applies.
+
+**Glow.** By default a light's glow comes from a real bloom: the lit shapes
+are captured on their own, blurred down and back up a chain of half-size copies
+and added over the frame (the same idea as Photon 2's experimental shader
+bloom), with over-bright colours running towards white. The "Glow" selector
+switches to "Photon sprites", which draws the flat glow sprites and small
+two-pass bloom of the game's default renderer instead.
+
+**Animated light textures.** A light whose Shape, Detail or per-state
+`DrawMaterial` / `BloomMaterial` is a `.vmt` with material proxies
+(`LinearRamp`, `Sine`, the arithmetic proxies, `TextureScroll`,
+`TextureTransform`) has those evaluated each frame, which is what scrolls the
+Federal Signal MB1's message board.
+
+**Ray-traced lighting (experimental).** Besides shadowed direct light, the
+mode now spreads its shadow rays over each emitter's area (soft shadows, full
+spread for the six strongest lights), gathers one bounce of light off the model
+and the ground, and treats Projected elements as spot beams with the cone their
+field of view gives, so a rotating beacon sweeps a beam. It is heavy: every lit
+pixel fires many rays through the model, so while it is on the view lowers its
+render resolution automatically when frames run slow (down to about a third)
+and raises it again when there is time to spare.
+
+`npm run gen-asset-index` (with a Photon 2 checkout present) re-pins the commit
+and refreshes the file list after pulling upstream.
 
 ## Component updates
 
@@ -81,7 +180,8 @@ access and are the natural first target if a suite is added.
 | --- | --- |
 | `app/src/engine/` | Compile model and playback: inheritance, `StateMap`/`Frames` parsing, `Features`, `Patterns`/`Inputs` resolution, the runtime player. |
 | `app/src/lua/` | In-browser Lua VM (fengari) and the GMod/Photon 2 shim. `sequence_builder.lua` and `default_light_states.lua` are copied verbatim from upstream. |
-| `app/src/render/` | Canvas viewer. |
+| `app/src/render/` | The 3D viewer (three.js) and the 2D schematic canvas. |
+| `app/src/source/` | Readers for Source engine assets — `.mdl`/`.vvd`/`.vtx` models, `.vtf` textures, `.vmt` materials — and the on-demand asset fetcher. Pure functions, no DOM. |
 | `app/src/ui/` | Pattern editor, code editor, and export panels. |
 | `app/src/data/components/` | Bundled Photon 2 component sources (MIT; see `app/PHOTON2_LICENSE.txt`). |
 | `docs/` | Notes on where this tool diverges from Photon 2, and upstream bugs found along the way. |
@@ -101,14 +201,17 @@ Photon 2 Lua.
 
 ## Limitations
 
-- The viewer is a 2D schematic. Element positions and sizes come from the real
-  data; the visual style does not.
-- Bone-parented mesh and lens pieces are not drawn — their position depends on a
-  3D bone transform this tool does not track. A rotating beacon's fixed elements
-  still render, and a proxy-coloured element driven by a rotor draws a projected
-  cone of light that sweeps with the rotor's angle.
-- `Sound`, `Pose`, `Sequence`, `Sub`, and `Virtual` element types load and
-  export but are not simulated.
+- The 3D view is an approximation of Photon 2's renderer, not a port of it.
+  Geometry, textures, light placement and timing are real; shading is three.js'
+  (no Source phong/rim/envmap model), each light uses one representative colour
+  per state rather than the game's separate fill/glow/detail colours, and glow
+  size and bloom are tuned by eye.
+- Models render with their default body groups and skin. `RequiredBodyGroups`,
+  `SubMaterials` and per-vehicle equipment options are not applied.
+- `Projected` and `DynamicLight` elements cast no light onto anything.
+- The 2D schematic cannot place bone-parented elements; use the 3D view.
+- `Sound`, `Pose`, `Sequence`, and `Virtual` element types load and export but
+  are not simulated.
 - Vehicle-level assembly (multi-component profiles, siren tone sets, equipment
   variants) is out of scope; the tool works on one component at a time.
 - Degree phasing on sequence references (`"SEQ:deg"`) is simulated but has no
@@ -118,4 +221,17 @@ Photon 2 Lua.
 
 The bundled Lua under `app/src/data/components/` is copied from the upstream
 Photon 2 repository and is MIT-licensed (`app/PHOTON2_LICENSE.txt`). That license
-covers Lua code only, not art assets, which is why none are included.
+covers Lua code only.
+
+The models and textures in `app/public/p2-assets/` are **not** MIT-licensed and
+are not covered by this project's licence. They are redistributed from the
+Photon 2 and Photon 1 repositories for use in this viewer, with credit shown in
+the app's header and in `app/public/p2-assets/NOTICE.md`. Photon 2's licence
+permits reuse of original Photon content with attribution; the folders
+`sentry`, `noble` and others hold third-party authors' work that Photon uses
+under those authors' own terms, which that licence does not pass on. The Photon
+1 repository states a non-commercial Creative Commons licence for its code and
+no separate terms for its models. Anyone redistributing this app, especially
+commercially, should check those terms; if an author asks for their files to be
+removed, delete them from `app/scripts/bundled-assets.txt` and re-run
+`npm run pack-assets`.

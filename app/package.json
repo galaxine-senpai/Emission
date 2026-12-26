@@ -1,7 +1,7 @@
 {
-  "name": "app",
+  "name": "emission",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "main": "electron/main.js",
   "scripts": {
@@ -12,16 +12,60 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "start": "electron . --prod",
-    "gen-manifest": "node scripts/gen-bundled-manifest.mjs"
+    "gen-manifest": "node scripts/gen-bundled-manifest.mjs",
+    "gen-asset-index": "node scripts/gen-asset-index.mjs",
+    "pack-assets": "node scripts/pack-assets.mjs",
+    "dist": "npm run build && electron-builder --publish never"
   },
   "devDependencies": {
+    "@types/three": "^0.188.0",
     "concurrently": "^10.0.5",
     "electron": "^44.1.1",
+    "electron-builder": "^26.18.0",
     "typescript": "~6.0.2",
     "vite": "^8.2.2"
   },
   "dependencies": {
     "fengari": "^0.1.5",
-    "fengari-interop": "^0.1.4"
+    "fengari-interop": "^0.1.4",
+    "three": "^0.188.0",
+    "three-mesh-bvh": "^0.10.1"
+  },
+  "description": "Emission: a viewer for Photon 2 lighting patterns",
+  "author": "Emission contributors",
+  "build": {
+    "appId": "app.emission.viewer",
+    "productName": "Emission",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json",
+      "PHOTON2_LICENSE.txt"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Emission-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Emission-Portable-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Graphics",
+      "artifactName": "Emission-${version}.${ext}"
+    }
   }
 }

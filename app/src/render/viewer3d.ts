@@ -307,6 +307,49 @@ export class Viewer3D {
 		this.camera.updateProjectionMatrix();
 	}
 
+	// Ray tracing costs per pixel, so while it is on the picture is drawn at
+	// a lower resolution whenever frames run slow, and back up when they
+	// have time to spare.
+	private basePixelRatio = Math.min(2, window.devicePixelRatio || 1);
+	private renderScale = 1;
+	private lastDrawAt = 0;
+	private frameMs = 16;
+	private fastFrames = 0;
+	private holdUntil = 0;
+
+	private setRenderScale(scale: number) {
+		scale = Math.min(1, Math.max(0.35, scale));
+		if (Math.abs(scale - this.renderScale) < 0.01) return;
+		this.renderScale = scale;
+		const ratio = this.basePixelRatio * scale;
+		this.renderer.setPixelRatio(ratio);
+		this.composer.setPixelRatio(ratio);
+		this.resize();
+	}
+
+	private adaptResolution() {
+		const now = performance.now();
+		const dt = now - this.lastDrawAt;
+		this.lastDrawAt = now;
+		if (!this.rayTraced) {
+			if (this.renderScale !== 1) this.setRenderScale(1);
+			return;
+		}
+		if (dt > 250) return; // paused, or the tab was hidden
+		this.frameMs += (dt - this.frameMs) * 0.15;
+		if (this.frameMs > 24) {
+			this.setRenderScale(this.renderScale * 0.88);
+			this.frameMs = 18;
+			this.fastFrames = 0;
+			this.holdUntil = now + 3000;
+		} else if (this.frameMs < 18.5 && now > this.holdUntil) {
+			if (++this.fastFrames > 90) {
+				this.fastFrames = 0;
+				this.setRenderScale(this.renderScale * 1.07);
+			}
+		} else this.fastFrames = 0;
+	}
+
 	private glowSprites = false;
 
 	/** How a light's glow is made: "bloom" spreads the lit shapes with a real
@@ -691,8 +734,11 @@ export class Viewer3D {
 				toneMapped: false,
 			});
 			const mesh = new THREE.Mesh(this.quadGeo, mat);
-			// A negative Width / Height mirrors the texture, as DrawQuadEasy does.
-			mesh.scale.set(1, signedWidth, signedHeight);
+			// The quad's own u axis runs right-to-left as seen from in front, so
+			// the width is negated to put a texture the right way round (it
+			// only shows on lights with lettering, like a message board).
+			// A negative Width / Height then mirrors it, as DrawQuadEasy does.
+			mesh.scale.set(1, -signedWidth, signedHeight);
 			mesh.renderOrder = order;
 			mesh.layers.set(layer);
 			holder.add(mesh);
@@ -1041,6 +1087,7 @@ export class Viewer3D {
 				sub.meshes.forEach((m, i) => (m.material = mat ?? sub.original[i]));
 			}
 		}
+		this.adaptResolution();
 		this.composer.render();
 	}
 }

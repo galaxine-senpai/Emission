@@ -135,11 +135,12 @@ Federal Signal MB1's message board.
 
 **Ray-traced lighting (experimental).** Besides shadowed direct light, the
 mode now spreads its shadow rays over each emitter's area (soft shadows, full
-spread for the ten strongest lights), gathers one bounce of light off the model
+spread for the six strongest lights), gathers one bounce of light off the model
 and the ground, and treats Projected elements as spot beams with the cone their
 field of view gives, so a rotating beacon sweeps a beam. It is heavy: every lit
-pixel fires many rays through the model, and it has only been run on a software
-renderer here, at low resolution.
+pixel fires many rays through the model, so while it is on the view lowers its
+render resolution automatically when frames run slow (down to about a third)
+and raises it again when there is time to spare.
 
 `npm run gen-asset-index` (with a Photon 2 checkout present) re-pins the commit
 and refreshes the file list after pulling upstream.

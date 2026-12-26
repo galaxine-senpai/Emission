@@ -76,9 +76,9 @@ float rtEmit( int i, vec3 dirOut ) {
 /** Shadow rays per light, spread over the emitter's area (soft shadows). */
 const SHADOW_SAMPLES = 3;
 /** How many of the strongest lights get that many; the rest get one ray. */
-const SOFT_LIGHTS = 10;
+const SOFT_LIGHTS = 6;
 /** Rays per pixel that gather light bounced off nearby surfaces. */
-const BOUNCE_SAMPLES = 3;
+const BOUNCE_SAMPLES = 2;
 
 const FRAG_LIGHTS = /* glsl */ `
 #ifdef RT_LIGHTS

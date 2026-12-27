@@ -65,11 +65,15 @@ function localPhotonAssets(): Plugin {
 // access is never exercised since this app only ever loads Lua source
 // strings and never calls Lua's `io.*`/`os.*` functions.
 export default defineConfig({
-	// Relative asset URLs so the built bundle loads from a file:// path (the
-	// Electron production shell uses loadFile on dist/index.html) as well as
-	// from any web host.
+	// Relative asset URLs so the built bundle loads from wherever it is
+	// served: the Tauri shell's embedded-asset protocol, a sub-path on a web
+	// host, or a file:// path.
 	base: "./",
 	plugins: [localPhotonAssets()],
+	// The Tauri shell opens http://localhost:5173 in dev; fail instead of
+	// moving to another port, and keep Vite's output from hiding Rust errors.
+	clearScreen: false,
+	server: { port: 5173, strictPort: true },
 	resolve: {
 		alias: {
 			fs: path.resolve(__dirname, "shims/fs.js"),

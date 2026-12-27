@@ -956,6 +956,95 @@ const WARNING = "Emergency.Warning";
 	}
 }
 
+const DIRECTIONAL = "Emergency.Directional";
+const ADVISOR_MAX_LEDS = 10;
+/** Element indices behind each LED of the controller's arrow strip, left to
+ * right as the driver sees them. */
+let advisor: number[][] = [];
+let advisorLeds: HTMLElement[] = [];
+let advisorShown: string[] = [];
+
+/** Work out which of the lightbar's lights are its traffic advisor, and
+ * lay them out left to right: the elements of every segment a Directional
+ * mode drives, grouped by where they sit across the bar (front and rear
+ * lights at the same spot share an LED). */
+function advisorLayout(c: CompiledComponent): number[][] {
+	const modes = c.inputs[DIRECTIONAL];
+	if (!modes) return [];
+	const lit = (name: string | undefined) => !!name && name !== "OFF" && name !== "PASS";
+	const used = new Set<number>();
+	for (const assignments of Object.values(modes)) {
+		for (const segName of Object.keys(assignments)) {
+			const seg = c.segments[segName];
+			if (!seg) continue;
+			for (const frame of Object.values(seg.frames)) {
+				for (const [index, state] of Object.entries(frame.assignments)) if (lit(state)) used.add(Number(index));
+			}
+		}
+	}
+	const byIndex = new Map(c.elements.map((e) => [e.index, e]));
+	const els = [...used].map((i) => byIndex.get(i)).filter((e): e is NonNullable<typeof e> => !!e && e.templateGroup !== "Bone" && e.templateGroup !== "Sound");
+	if (els.length === 0) return [];
+
+	// Across the bar is whichever horizontal axis the lights spread along.
+	const span = (axis: "x" | "y") => Math.max(...els.map((e) => e.position[axis])) - Math.min(...els.map((e) => e.position[axis]));
+	const axis: "x" | "y" = span("x") >= span("y") ? "x" : "y";
+	const along = (index: number) => byIndex.get(index)!.position[axis];
+
+	// Which end is the driver's left: an arrow pointing LEFT ends up there,
+	// so over its sequence the lit lights drift from where they start
+	// towards that end. Falls back to the mirror of RIGHT.
+	const drift = (mode: string): number => {
+		let total = 0;
+		for (const [segName, assignment] of Object.entries(modes[mode] ?? {})) {
+			const seg = c.segments[segName];
+			const steps = seg?.sequences[assignment.sequence]?.steps ?? [];
+			const centres = steps
+				.map((step) => Object.entries(seg.frames[step]?.assignments ?? {}).filter(([, st]) => lit(st)).map(([i]) => Number(i)).filter((i) => used.has(i) && byIndex.has(i)))
+				.filter((list) => list.length > 0)
+				.map((list) => list.reduce((sum, i) => sum + along(i), 0) / list.length);
+			if (centres.length > 1) total += centres.reduce((a, b) => a + b, 0) / centres.length - centres[0];
+		}
+		return total;
+	};
+	const leftSign = Math.sign(drift("LEFT")) || -Math.sign(drift("RIGHT")) || -1;
+
+	const sorted = els.map((e) => ({ index: e.index, at: e.position[axis] * -leftSign })).sort((a, b) => a.at - b.at);
+	const width = sorted[sorted.length - 1].at - sorted[0].at;
+	const groups: number[][] = [];
+	let groupAt = -Infinity;
+	for (const e of sorted) {
+		if (e.at - groupAt > Math.max(0.5, width * 0.01)) {
+			groups.push([]);
+			groupAt = e.at;
+		}
+		groups[groups.length - 1].push(e.index);
+	}
+	if (groups.length <= ADVISOR_MAX_LEDS) return groups;
+	// More lights than the strip has room for: share them out evenly.
+	const bins: number[][] = Array.from({ length: ADVISOR_MAX_LEDS }, () => []);
+	groups.forEach((g, i) => bins[Math.floor((i * ADVISOR_MAX_LEDS) / groups.length)].push(...g));
+	return bins;
+}
+
+/** Light the arrow strip from the lightbar's own lights. */
+function updateArrowStrip(states: Record<number, { color: { r: number; g: number; b: number }; intensity: number }>) {
+	for (let i = 0; i < advisorLeds.length; i++) {
+		let best: (typeof states)[number] | null = null;
+		for (const index of advisor[i]) {
+			const st = states[index];
+			if (st && st.intensity > (best?.intensity ?? 0.02)) best = st;
+		}
+		const css = best ? `rgb(${Math.round(best.color.r)} ${Math.round(best.color.g)} ${Math.round(best.color.b)} / ${Math.min(1, best.intensity).toFixed(2)})` : "";
+		if (advisorShown[i] === css) continue;
+		advisorShown[i] = css;
+		const led = advisorLeds[i];
+		if (css) led.style.setProperty("--led", css);
+		else led.style.removeProperty("--led");
+		led.classList.toggle("on", css !== "");
+	}
+}
+
 function setChannelMode(channel: string, mode: string | null) {
 	player!.setMode(channel, mode);
 	renderDashboard();
@@ -1049,13 +1138,22 @@ function renderDashboard() {
 
 	housing.append(keyRow("keys keys-cluster", CLUSTER_KEYS));
 
-	// Arrow strip: shows which way the traffic advisor is pointing.
+	// Arrow strip: one LED per traffic-advisor light on the lightbar, lit
+	// from the lights' real state every frame (see updateArrowStrip).
 	const arrows = document.createElement("div");
-	arrows.className = "arrow-strip " + (player.getMode("Emergency.Directional") ?? "off").toLowerCase();
+	arrows.className = "arrow-strip " + (player.getMode(DIRECTIONAL) ?? "off").toLowerCase();
 	arrows.setAttribute("aria-hidden", "true");
 	arrows.append(Object.assign(document.createElement("i"), { className: "head left" }));
-	for (let i = 0; i < 6; i++) arrows.append(document.createElement("span"));
+	advisor = advisorLayout(current);
+	advisorLeds = [];
+	advisorShown = [];
+	for (let i = 0; i < (advisor.length || 6); i++) {
+		const led = document.createElement("span");
+		if (advisor.length) advisorLeds.push(led);
+		arrows.append(led);
+	}
 	arrows.append(Object.assign(document.createElement("i"), { className: "head right" }));
+	arrows.title = advisor.length ? "The lightbar's traffic-advisor lights, as they are right now" : "This lightbar has no traffic advisor";
 	housing.append(arrows);
 
 	housing.append(keyRow("keys keys-wide", WIDE_KEYS));
@@ -1155,6 +1253,7 @@ function loop(t: number) {
 	if (player && renderer && (playing || needsRender)) {
 		if (playing) player.advance(dt);
 		const states = player.getElementStates();
+		updateArrowStrip(states);
 		if (viewMode === "3d" && viewer3d) viewer3d.draw(states, player.getBoneAngles(), player.simTimeMs / 1000);
 		else renderer.draw(states);
 		needsRender = false;

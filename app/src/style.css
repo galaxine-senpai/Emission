@@ -894,56 +894,19 @@ input[type="number"] {
 	border-right-width: 0;
 }
 
-.arrow-strip:not(.off) span {
-	animation: arrow-run 1.2s linear infinite;
+.arrow-strip span.on {
+	background: var(--led);
+	box-shadow: 0 0 9px 1px var(--led);
 }
 
-.arrow-strip.left .head.left {
-	border-right-color: var(--accent);
-}
-
-.arrow-strip.right .head.right {
-	border-left-color: var(--accent);
-}
-
+.arrow-strip.left .head.left,
 .arrow-strip.cenout .head.left {
 	border-right-color: var(--accent);
 }
 
+.arrow-strip.right .head.right,
 .arrow-strip.cenout .head.right {
 	border-left-color: var(--accent);
-}
-
-.arrow-strip.right span:nth-of-type(1) { animation-delay: 0s; }
-.arrow-strip.right span:nth-of-type(2) { animation-delay: 0.1s; }
-.arrow-strip.right span:nth-of-type(3) { animation-delay: 0.2s; }
-.arrow-strip.right span:nth-of-type(4) { animation-delay: 0.3s; }
-.arrow-strip.right span:nth-of-type(5) { animation-delay: 0.4s; }
-.arrow-strip.right span:nth-of-type(6) { animation-delay: 0.5s; }
-.arrow-strip.left span:nth-of-type(6) { animation-delay: 0s; }
-.arrow-strip.left span:nth-of-type(5) { animation-delay: 0.1s; }
-.arrow-strip.left span:nth-of-type(4) { animation-delay: 0.2s; }
-.arrow-strip.left span:nth-of-type(3) { animation-delay: 0.3s; }
-.arrow-strip.left span:nth-of-type(2) { animation-delay: 0.4s; }
-.arrow-strip.left span:nth-of-type(1) { animation-delay: 0.5s; }
-.arrow-strip.cenout span:nth-of-type(3),
-.arrow-strip.cenout span:nth-of-type(4) { animation-delay: 0s; }
-.arrow-strip.cenout span:nth-of-type(2),
-.arrow-strip.cenout span:nth-of-type(5) { animation-delay: 0.15s; }
-.arrow-strip.cenout span:nth-of-type(1),
-.arrow-strip.cenout span:nth-of-type(6) { animation-delay: 0.3s; }
-
-@keyframes arrow-run {
-	0%,
-	45% {
-		background: var(--accent);
-		box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent) 70%, transparent);
-	}
-	55%,
-	100% {
-		background: #4a4e55;
-		box-shadow: none;
-	}
 }
 
 /* ===== Workbench ===== */

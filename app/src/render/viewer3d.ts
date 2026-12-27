@@ -31,7 +31,7 @@ export type ModelStatus =
 
 import { layerColor } from "../engine/color";
 import type { BlendPair, RGB } from "../engine/types";
-import { MAX_RT_LIGHTS, rtUniforms, setRayTraceGeometry, setRayTraced } from "./rayTrace";
+import { MAX_RT_LIGHTS, rtUniforms, setRayTraceGeometry, setRayTraceQuality, setRayTraced, type RayTraceQuality } from "./rayTrace";
 import { LAYER_BLOOM, LAYER_MESH_SRC, LAYER_OCCLUDER, PhotonBloomPass, makeLdrTarget } from "./photonBloom";
 
 const DEG = Math.PI / 180;
@@ -103,14 +103,20 @@ function softRectTexture(): THREE.Texture {
 	return t;
 }
 
-function backgroundTexture(): THREE.Texture {
+const BACKDROPS = {
+	dark: ["#151925", "#0b0d14", "#050609"],
+	light: ["#eef0f3", "#d9dce2", "#bfc3cb"],
+} as const;
+
+function backgroundTexture(kind: keyof typeof BACKDROPS): THREE.Texture {
 	const c = document.createElement("canvas");
 	c.width = c.height = 256;
 	const ctx = c.getContext("2d")!;
 	const g = ctx.createRadialGradient(128, 118, 10, 128, 128, 190);
-	g.addColorStop(0, "#151925");
-	g.addColorStop(0.6, "#0b0d14");
-	g.addColorStop(1, "#050609");
+	const [inner, mid, outer] = BACKDROPS[kind];
+	g.addColorStop(0, inner);
+	g.addColorStop(0.6, mid);
+	g.addColorStop(1, outer);
 	ctx.fillStyle = g;
 	ctx.fillRect(0, 0, 256, 256);
 	const t = new THREE.CanvasTexture(c);
@@ -259,7 +265,7 @@ export class Viewer3D {
 		this.renderer.domElement.className = "viewer3d-canvas";
 		container.appendChild(this.renderer.domElement);
 
-		this.scene.background = backgroundTexture();
+		this.scene.background = backgroundTexture("dark");
 		const pmrem = new THREE.PMREMGenerator(this.renderer);
 		this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 		this.scene.environmentIntensity = 0.38;
@@ -307,47 +313,23 @@ export class Viewer3D {
 		this.camera.updateProjectionMatrix();
 	}
 
-	// Ray tracing costs per pixel, so while it is on the picture is drawn at
-	// a lower resolution whenever frames run slow, and back up when they
-	// have time to spare.
-	private basePixelRatio = Math.min(2, window.devicePixelRatio || 1);
-	private renderScale = 1;
-	private lastDrawAt = 0;
-	private frameMs = 16;
-	private fastFrames = 0;
-	private holdUntil = 0;
+	private backdrop: keyof typeof BACKDROPS = "dark";
 
-	private setRenderScale(scale: number) {
-		scale = Math.min(1, Math.max(0.35, scale));
-		if (Math.abs(scale - this.renderScale) < 0.01) return;
-		this.renderScale = scale;
-		const ratio = this.basePixelRatio * scale;
-		this.renderer.setPixelRatio(ratio);
-		this.composer.setPixelRatio(ratio);
-		this.resize();
+	/** The colour behind the model. */
+	setBackdrop(kind: keyof typeof BACKDROPS) {
+		if (kind === this.backdrop) return;
+		this.backdrop = kind;
+		(this.scene.background as THREE.Texture | null)?.dispose();
+		this.scene.background = backgroundTexture(kind);
+		this.onInvalidate();
 	}
 
-	private adaptResolution() {
-		const now = performance.now();
-		const dt = now - this.lastDrawAt;
-		this.lastDrawAt = now;
-		if (!this.rayTraced) {
-			if (this.renderScale !== 1) this.setRenderScale(1);
-			return;
-		}
-		if (dt > 250) return; // paused, or the tab was hidden
-		this.frameMs += (dt - this.frameMs) * 0.15;
-		if (this.frameMs > 24) {
-			this.setRenderScale(this.renderScale * 0.88);
-			this.frameMs = 18;
-			this.fastFrames = 0;
-			this.holdUntil = now + 3000;
-		} else if (this.frameMs < 18.5 && now > this.holdUntil) {
-			if (++this.fastFrames > 90) {
-				this.fastFrames = 0;
-				this.setRenderScale(this.renderScale * 1.07);
-			}
-		} else this.fastFrames = 0;
+	private rtLightLimit = MAX_RT_LIGHTS;
+
+	/** How much work ray-traced mode does per pixel (see rayTrace.ts). */
+	setRayTraceQuality(q: RayTraceQuality) {
+		this.rtLightLimit = setRayTraceQuality(q);
+		this.onInvalidate();
 	}
 
 	private glowSprites = false;
@@ -448,7 +430,7 @@ export class Viewer3D {
 	/** Hand the strongest lights to the shader. */
 	private commitRtLights() {
 		const list = this.rtCandidates.slice(0, this.rtUsed).sort((a, b) => b.power - a.power);
-		const n = Math.min(MAX_RT_LIGHTS, list.length);
+		const n = Math.min(this.rtLightLimit, list.length);
 		for (let i = 0; i < n; i++) {
 			rtUniforms.rtPos.value[i].copy(list[i].pos);
 			rtUniforms.rtDir.value[i].copy(list[i].dir);
@@ -1087,7 +1069,6 @@ export class Viewer3D {
 				sub.meshes.forEach((m, i) => (m.material = mat ?? sub.original[i]));
 			}
 		}
-		this.adaptResolution();
 		this.composer.render();
 	}
 }

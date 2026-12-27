@@ -7,7 +7,28 @@ interface Projected {
 	radius: number;
 }
 
+export interface SchematicPalette {
+	background: string;
+	housing: string;
+	housingEdge: string;
+	lensOff: string;
+	text: string;
+	/** Keep the glow inside the housing. Glow is added to what is under it,
+	 * which reads as light on a dark backdrop and as a pale smear on a
+	 * light one. */
+	clipGlow: boolean;
+}
+
+export const SCHEMATIC_PALETTES: Record<"dark" | "light", SchematicPalette> = {
+	dark: { background: "#0a0b0d", housing: "#141517", housingEdge: "#2a2c30", lensOff: "#2c2e33", text: "#666", clipGlow: false },
+	// The housing stays dark on a light backdrop: it is black plastic, and
+	// the lights are drawn additively, so they need something dark under them.
+	light: { background: "#dfe2e7", housing: "#17191c", housingEdge: "#0c0d0f", lensOff: "#33363c", text: "#5d6470", clipGlow: true },
+};
+
 export class LightbarRenderer {
+	palette: SchematicPalette = SCHEMATIC_PALETTES.dark;
+
 	private canvas: HTMLCanvasElement;
 	private ctx: CanvasRenderingContext2D;
 	private projected: Projected[] = [];
@@ -80,11 +101,11 @@ export class LightbarRenderer {
 		ctx.clearRect(0, 0, width, height);
 
 		// Bezel background
-		ctx.fillStyle = "#0a0b0d";
+		ctx.fillStyle = this.palette.background;
 		ctx.fillRect(0, 0, width, height);
 
 		if (this.projected.length === 0) {
-			ctx.fillStyle = "#666";
+			ctx.fillStyle = this.palette.text;
 			ctx.font = "14px system-ui, sans-serif";
 			ctx.fillText("No visual (2D) elements to render", 16, 24);
 			ctx.restore();
@@ -98,13 +119,18 @@ export class LightbarRenderer {
 		const maxX = Math.max(...xs) + 24;
 		const minY = Math.min(...ys) - 24;
 		const maxY = Math.max(...ys) + 24;
-		ctx.fillStyle = "#141517";
-		ctx.strokeStyle = "#2a2c30";
+		ctx.fillStyle = this.palette.housing;
+		ctx.strokeStyle = this.palette.housingEdge;
 		ctx.lineWidth = 2;
 		roundRect(ctx, minX, minY, maxX - minX, maxY - minY, 14);
 		ctx.fill();
 		ctx.stroke();
 
+		ctx.save();
+		if (this.palette.clipGlow) {
+			roundRect(ctx, minX, minY, maxX - minX, maxY - minY, 14);
+			ctx.clip();
+		}
 		ctx.globalCompositeOperation = "lighter";
 		for (const p of this.projected) {
 			const state = states[p.index];
@@ -115,14 +141,14 @@ export class LightbarRenderer {
 				drawGlowLight(ctx, p.sx, p.sy, p.radius, state);
 			}
 		}
-		ctx.globalCompositeOperation = "source-over";
+		ctx.restore();
 
 		// Dim lens dots for off elements, for spatial reference
 		for (const p of this.projected) {
 			const state = states[p.index];
 			if (state && state.intensity > 0.001) continue;
 			ctx.beginPath();
-			ctx.fillStyle = "#2c2e33";
+			ctx.fillStyle = this.palette.lensOff;
 			ctx.arc(p.sx, p.sy, Math.max(3, p.radius * 0.35), 0, Math.PI * 2);
 			ctx.fill();
 		}

@@ -24,6 +24,8 @@
     "vite": "^8.2.2"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^6.0.1",
+    "@fontsource-variable/geist-mono": "^6.0.1",
     "fengari": "^0.1.5",
     "fengari-interop": "^0.1.4",
     "three": "^0.188.0",

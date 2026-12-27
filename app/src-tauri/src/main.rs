@@ -33,10 +33,24 @@ fn open_in_browser(url: &Url) {
 	}
 }
 
+/// Extra switches for the WebView2 browser on Windows.
+///
+/// On a laptop with two graphics adapters Windows gives a windowed app the
+/// integrated one unless told otherwise, and the page asking WebGL for
+/// "high-performance" is not enough on its own. This tells the web view's
+/// GPU process to pick the high-performance adapter. Setting any arguments
+/// replaces the web view library's defaults, so those are repeated here.
+#[cfg(windows)]
+const BROWSER_ARGS: &str =
+	"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force_high_performance_gpu";
+
 fn main() {
 	tauri::Builder::default()
 		.setup(|app| {
-			WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+			let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
+			#[cfg(windows)]
+			let window = window.additional_browser_args(BROWSER_ARGS);
+			window
 				.title("Emission")
 				.inner_size(1440.0, 900.0)
 				.background_color(tauri::webview::Color(0x14, 0x15, 0x17, 0xff))

@@ -36,6 +36,10 @@ export const rtUniforms = {
 	rtParams: { value: Array.from({ length: MAX_RT_LIGHTS }, () => new THREE.Vector4()) },
 	/** Strength of bounced light (0 = off). */
 	rtBounce: { value: 1 },
+	/** Quality: shadow rays per soft light (1..SHADOW_SAMPLES) and how many
+	 * of the strongest lights get that many. */
+	rtShadowSamples: { value: 3 },
+	rtSoftLights: { value: 6 },
 	/** The ground: its plane (normal, offset), its disc (centre, radius) and
 	 * its albedo, so bounce rays can land on it without it being in the BVH. */
 	rtGround: { value: new THREE.Vector4(0, 0, 1, 1e6) },
@@ -58,6 +62,8 @@ uniform vec3 rtDir[${MAX_RT_LIGHTS}];
 uniform vec3 rtColor[${MAX_RT_LIGHTS}];
 uniform vec4 rtParams[${MAX_RT_LIGHTS}];
 uniform float rtBounce;
+uniform int rtShadowSamples;
+uniform int rtSoftLights;
 uniform vec4 rtGround;
 uniform vec4 rtGroundCentre;
 uniform vec3 rtGroundAlbedo;
@@ -73,10 +79,10 @@ float rtEmit( int i, vec3 dirOut ) {
 #endif
 `;
 
-/** Shadow rays per light, spread over the emitter's area (soft shadows). */
+/** Most shadow rays a light can get, spread over the emitter's area (soft
+ * shadows). The quality setting picks how many are used and for how many
+ * lights (rtShadowSamples, rtSoftLights). */
 const SHADOW_SAMPLES = 3;
-/** How many of the strongest lights get that many; the rest get one ray. */
-const SOFT_LIGHTS = 6;
 /** Rays per pixel that gather light bounced off nearby surfaces. */
 const BOUNCE_SAMPLES = 2;
 
@@ -107,7 +113,7 @@ const FRAG_LIGHTS = /* glsl */ `
 			float skip = 0.75 + r * 0.3 + rtParams[ i ].w;
 			visible = 0.0;
 			// The lights arrive strongest first; only those get the full spread.
-			int samples = i < ${SOFT_LIGHTS} ? ${SHADOW_SAMPLES} : 1;
+			int samples = i < rtSoftLights ? rtShadowSamples : 1;
 			for ( int s = 0; s < ${SHADOW_SAMPLES}; s ++ ) {
 				if ( s >= samples ) break;
 				float a = ( float( s ) * 2.39996323 ) + rtNoise * 6.2831853;
@@ -250,4 +256,19 @@ export function setRayTraceGeometry(meshes: THREE.Mesh[]): void {
 	currentBvh = new MeshBVH(geometry);
 	rtUniforms.rtBvh.value.updateFrom(currentBvh);
 	rtUniforms.rtHasBvh.value = 1;
+}
+
+export type RayTraceQuality = "low" | "medium" | "high";
+
+/** How much work each lit pixel does. The picture is always drawn at full
+ * resolution; this is the only thing that trades quality for speed.
+ * Returns how many lights the viewer should hand the shader. */
+export function setRayTraceQuality(q: RayTraceQuality): number {
+	// low: one hard shadow ray per light, no bounce, half the lights.
+	// medium: soft shadows on the three strongest lights, no bounce.
+	// high: soft shadows on six, plus one bounce of light.
+	rtUniforms.rtShadowSamples.value = q === "low" ? 1 : SHADOW_SAMPLES;
+	rtUniforms.rtSoftLights.value = q === "low" ? 0 : q === "medium" ? 3 : 6;
+	rtUniforms.rtBounce.value = q === "high" ? 1 : 0;
+	return q === "low" ? MAX_RT_LIGHTS / 2 : MAX_RT_LIGHTS;
 }

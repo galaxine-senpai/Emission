@@ -43,8 +43,8 @@ export function renderCodeEditor(el: HTMLElement, component: CompiledComponent, 
       <code>Photon2.SequenceBuilder</code> chains real component files use. Reference:
       <a href="https://github.com/photonle/Photon-v2/wiki/Components" target="_blank" rel="noopener">Components wiki</a>.
     </div>
-    <details style="margin-bottom:10px;">
-      <summary style="cursor:pointer;color:var(--text-dim);font-size:12px;">Quick syntax reference</summary>
+    <details class="reference">
+      <summary>Quick syntax reference</summary>
       <div class="hint" style="margin-top:8px;">
         <b>Frames</b> (space-separated tokens; <code>[STATE]</code> sets the state for tokens until the next bracket):<br/>
         <code>[R] 1 3 5 [B] 2 4 6</code> &middot; <code>GroupName:R</code> &middot; <code>[~OFF] 7 8</code> (fade)<br/><br/>
@@ -60,7 +60,7 @@ export function renderCodeEditor(el: HTMLElement, component: CompiledComponent, 
       <button class="primary" id="apply-btn">Apply to lightbar</button>
       <button id="reset-snippet-btn" class="subtle">Reset to template</button>
     </div>
-    <div id="code-error" style="display:none;color:#e0716f;font-size:12px;white-space:pre-wrap;background:#1c1214;border:1px solid #3a1f21;border-radius:6px;padding:8px;margin-bottom:10px;"></div>
+    <div id="code-error" class="error-box" style="display:none;"></div>
   `;
 
 	const textarea = el.querySelector("#code-input") as HTMLTextAreaElement;

@@ -80,6 +80,30 @@ bundled models and textures. An AppImage (`npm run tauri -- build --bundles
 appimage`) also works but carries its own copy of WebKitGTK and comes to about
 108 MB. The Windows targets and the workflow have not been run.
 
+## Interface
+
+The lightbar fills the window. Below it sits the **control box**, a switch
+panel modelled on an in-vehicle controller: a slide switch for the warning
+level, backlit keys for every other channel mode, and an arrow strip for the
+traffic advisor. Keys the current lightbar does not respond to stay dark.
+Everything else stays out of the way until asked for:
+
+- **Library**: click the lightbar's name (or press Ctrl+K) for a drawer with
+  search and category filters. The app reopens the last lightbar at launch.
+- **Workbench**: Segments, Pattern editor, Code editor and Export, in a panel
+  that opens beside the viewer.
+- **Settings**: theme (system, dark, light), the viewer's backdrop, glow style,
+  ray tracing and its quality, the frame-rate counter, component updates,
+  model downloads, and clearing downloaded data.
+
+**Graphics adapter.** The 3D view asks WebGL for the high-performance adapter,
+and on Windows the shell also starts the web view with
+`--force_high_performance_gpu`, because Windows otherwise gives a windowed app
+the integrated adapter on a two-GPU laptop. Settings shows the adapter in use.
+If it is still the integrated one, set Emission to "High performance" under
+Windows Settings › System › Display › Graphics. This switch has not been
+verified on a two-GPU machine.
+
 ## 3D view
 
 The viewer opens in 3D: the component's actual Photon 2 model, with each
@@ -101,12 +125,12 @@ What is not reproduced: the game's HDR auto-exposure, occlusion of glow
 sprites by the model, and the map's own lighting (the "overexposure" whitening
 assumes a fixed dark surrounding).
 
-**Ray-traced lighting (experimental)**, the checkbox under the view, makes lit
+**Ray-traced lighting (experimental)**, a switch in Settings, makes lit
 elements actually light the model and a ground plane: every lit pixel fires a
 shadow ray per nearby light through a BVH of the model's opaque geometry
 (`app/src/render/rayTrace.ts`). Rotating beacons use their `Projected` beam
-elements, so the beam sweeps. It needs a real GPU; the label beside the
-checkbox shows which one the web view is using. Limits: up to 32 lights at
+elements, so the beam sweeps. It needs a real GPU; Settings shows
+which one the web view is using. Limits: up to 32 lights at
 once, hard shadows, no bounced light, and shadow geometry is taken in the
 model's rest pose (rotating parts cast shadows as if stationary).
 
@@ -141,7 +165,7 @@ viewer says which case applies.
 **Glow.** By default a light's glow comes from a real bloom: the lit shapes
 are captured on their own, blurred down and back up a chain of half-size copies
 and added over the frame (the same idea as Photon 2's experimental shader
-bloom), with over-bright colours running towards white. The "Glow" selector
+bloom), with over-bright colours running towards white. The Glow setting
 switches to "Photon sprites", which draws the flat glow sprites and small
 two-pass bloom of the game's default renderer instead.
 
@@ -156,9 +180,10 @@ mode now spreads its shadow rays over each emitter's area (soft shadows, full
 spread for the six strongest lights), gathers one bounce of light off the model
 and the ground, and treats Projected elements as spot beams with the cone their
 field of view gives, so a rotating beacon sweeps a beam. It is heavy: every lit
-pixel fires many rays through the model, so while it is on the view lowers its
-render resolution automatically when frames run slow (down to about a third)
-and raises it again when there is time to spare.
+pixel fires many rays through the model. The view always draws at the window's
+full resolution; the "Ray-tracing quality" setting is what trades quality for
+speed (Low: one hard shadow ray per light, half the lights, no bounce; Medium:
+soft shadows; High: soft shadows and the bounce).
 
 `npm run gen-asset-index` (with a Photon 2 checkout present) re-pins the commit
 and refreshes the file list after pulling upstream.
@@ -167,7 +192,7 @@ and refreshes the file list after pulling upstream.
 
 The bundled component sources are a snapshot of the upstream Photon 2
 `lua/photon-v2/library/components` directory. **Check GitHub for updates** in
-the library panel (off by default) compares that directory's current git blob
+Settings (off by default) compares that directory's current git blob
 hashes against the shipped manifest, with no downloads, and lists any
 added / modified / removed files by title. Nothing is fetched or loaded until
 you review and apply; accepted files are cached locally and re-applied on the
@@ -189,10 +214,10 @@ There is no automated test suite. Verification is manual:
 1. `npm run build` exits clean.
 2. With the dev server running and the browser console open, select each bundled
    component in turn. Each should load without a console error, render its
-   elements, and respond to the dashboard channels it advertises. Compile
-   warnings appear in a banner under the viewer.
-3. On any component, open the Export tab, copy the output, and paste it back
-   through the Code Editor (or reload it) to confirm it round-trips.
+   elements, and respond to the controller keys it advertises. Compile
+   warnings appear in a chip at the top right of the viewer.
+3. On any component, open the workbench's Export tab, copy the output, and paste it back
+   through the Code tab (or reload it) to confirm it round-trips.
 
 `app/src/engine/` and `app/src/lua/` are pure functions over data with no DOM
 access and are the natural first target if a suite is added.

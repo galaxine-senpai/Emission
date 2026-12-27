@@ -21,6 +21,9 @@ import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js"
 export const LAYER_BLOOM = 1;
 export const LAYER_MESH_SRC = 2;
 export const LAYER_OCCLUDER = 3;
+/** Opaque, non-cut-out model geometry: what the ray-traced view's depth
+ * pre-pass draws (see DepthPrepassRenderPass in viewer3d.ts). */
+export const LAYER_PREPASS = 4;
 
 // cl_convars.lua defaults.
 const INNER_BLUR = 1; // ph2_bloom_inner_blur_x / _y

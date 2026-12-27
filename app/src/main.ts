@@ -19,6 +19,7 @@ import { getDefaultLightStatesByGroup } from "./lua/loader";
 import { ComponentPlayer } from "./engine/player";
 import { LightbarRenderer, SCHEMATIC_PALETTES } from "./render/canvas";
 import { Viewer3D, type ModelStatus } from "./render/viewer3d";
+import { rtStats } from "./render/rayTrace";
 import { resetAssetCaches } from "./render/sourceAssets";
 import { clearAssetCache, remoteAssetsAllowed, setRemoteAssetsAllowed } from "./source/assets";
 import { STANDARD_CHANNELS, type CompiledComponent } from "./engine/types";
@@ -274,7 +275,7 @@ renderer = new LightbarRenderer(canvas);
 let viewMode: "3d" | "2d" = settings().view;
 let viewer3d: Viewer3D | null = null;
 // Dev-only handle for poking at the viewer from the console / test scripts.
-if (import.meta.env.DEV) (window as any).__emission = () => ({ viewer3d, player });
+if (import.meta.env.DEV) (window as any).__emission = () => ({ viewer3d, player, rtStats });
 let webglFailed = false;
 let consentDismissed = false;
 

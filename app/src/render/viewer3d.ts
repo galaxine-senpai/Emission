@@ -32,7 +32,7 @@ export type ModelStatus =
 import { layerColor } from "../engine/color";
 import type { BlendPair, RGB } from "../engine/types";
 import { MAX_RT_LIGHTS, rtUniforms, setRayTraceGeometry, setRayTraceQuality, setRayTraced, type RayTraceQuality } from "./rayTrace";
-import { LAYER_BLOOM, LAYER_MESH_SRC, LAYER_OCCLUDER, PhotonBloomPass, makeLdrTarget } from "./photonBloom";
+import { LAYER_BLOOM, LAYER_MESH_SRC, LAYER_OCCLUDER, LAYER_PREPASS, PhotonBloomPass, makeLdrTarget } from "./photonBloom";
 
 const DEG = Math.PI / 180;
 // Sprite sizes from cl_render_light_2d.lua, in Source units for a Scale = 1
@@ -101,6 +101,48 @@ function softRectTexture(): THREE.Texture {
 	const t = new THREE.CanvasTexture(c);
 	t.colorSpace = THREE.SRGBColorSpace;
 	return t;
+}
+
+/** The main scene pass, with an optional depth pre-pass.
+ *
+ * Ray-traced materials are expensive per pixel, and a model is many
+ * overlapping parts: drawn straight, every hidden surface is ray traced and
+ * then painted over. With the pre-pass on, the opaque model is first drawn
+ * to the depth buffer alone, so in the colour pass the graphics card's
+ * early depth test throws hidden pixels away before their shader runs and
+ * each pixel is ray traced once. */
+class DepthPrepassRenderPass extends RenderPass {
+	prepass = false;
+	// Pushed back a hair so the real surfaces, drawn with a different
+	// shader, still pass the depth test against their own pre-pass depth.
+	private depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
+
+	render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean) {
+		if (!this.prepass) {
+			this.clear = true;
+			super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+			return;
+		}
+		const scene = this.scene as THREE.Scene;
+		const camera = this.camera as THREE.Camera;
+		const autoClear = renderer.autoClear;
+		const background = scene.background;
+		const mask = camera.layers.mask;
+		renderer.autoClear = false;
+		renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+		renderer.clear();
+		scene.background = null;
+		scene.overrideMaterial = this.depthOnly;
+		camera.layers.set(LAYER_PREPASS);
+		renderer.render(scene, camera);
+		camera.layers.mask = mask;
+		scene.overrideMaterial = null;
+		scene.background = background;
+		renderer.autoClear = autoClear;
+		// The colour pass keeps the depth just laid down.
+		this.clear = false;
+		super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+	}
 }
 
 const BACKDROPS = {
@@ -216,6 +258,7 @@ export class Viewer3D {
 	private camera = new THREE.PerspectiveCamera(32, 1, 1, 5000);
 	private controls: OrbitControls;
 	private composer: EffectComposer;
+	private scenePass!: DepthPrepassRenderPass;
 	private bloom: PhotonBloomPass;
 	private root = new THREE.Group();
 	private built: Built | null = null;
@@ -286,7 +329,8 @@ export class Viewer3D {
 		// 8-bit frame, like the game's: the subtractive glow layers rely on
 		// the picture clamping at black.
 		this.composer = new EffectComposer(this.renderer, makeLdrTarget(1, 1, true, 4));
-		this.composer.addPass(new RenderPass(this.scene, this.camera));
+		this.scenePass = new DepthPrepassRenderPass(this.scene, this.camera);
+		this.composer.addPass(this.scenePass);
 		this.bloom = new PhotonBloomPass(this.scene, this.camera);
 		this.composer.addPass(this.bloom);
 
@@ -977,11 +1021,16 @@ export class Viewer3D {
 			this.updateRayTracing(built);
 			const rt = this.rayTraced;
 
-			// Opaque model parts hide lit surfaces in the bloom pass too.
+			// Opaque model parts hide lit surfaces in the bloom pass too, and
+			// (unless they have cut-out holes) fill the depth pre-pass.
 			for (const m of built.modelMeshes) {
-				if ((m.material as THREE.Material).transparent) m.layers.disable(LAYER_OCCLUDER);
+				const mat = m.material as THREE.Material;
+				if (mat.transparent) m.layers.disable(LAYER_OCCLUDER);
 				else m.layers.enable(LAYER_OCCLUDER);
+				if (mat.transparent || mat.alphaTest > 0 || !mat.depthWrite) m.layers.disable(LAYER_PREPASS);
+				else m.layers.enable(LAYER_PREPASS);
 			}
+			this.scenePass.prepass = rt;
 
 			for (const l of built.lights2d) {
 				const s = states[l.index];

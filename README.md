@@ -179,6 +179,11 @@ model this introduces.
 
 ## Tests
 
+`.github/workflows/ci.yml` builds the web bundle and the Windows and Linux
+desktop packages on every pull request and push to `main`, and keeps the
+packages as downloadable workflow artifacts for a week. It checks that the
+app builds, not that it behaves.
+
 There is no automated test suite. Verification is manual:
 
 1. `npm run build` exits clean.

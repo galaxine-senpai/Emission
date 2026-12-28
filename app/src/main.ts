@@ -23,7 +23,7 @@ import { rtStats } from "./render/rayTrace";
 import { resetAssetCaches } from "./render/sourceAssets";
 import { clearAssetCache, remoteAssetsAllowed, setRemoteAssetsAllowed } from "./source/assets";
 import { STANDARD_CHANNELS, type CompiledComponent } from "./engine/types";
-import { renderPatternEditor } from "./ui/patternEditor";
+import { closePatternBuilder, renderPatternBuilder } from "./ui/patternBuilder";
 import { renderCodeEditor } from "./ui/codeEditor";
 import { renderExportPanel } from "./ui/exportPanel";
 import { createBlankComponent } from "./engine/blank";
@@ -40,6 +40,7 @@ const ICON = {
 	gear: `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.4" stroke-width="2.6" stroke-dasharray="2.12 2.12" stroke-linecap="butt"/><circle cx="8" cy="8" r="4.2"/><circle cx="8" cy="8" r="1.6"/></svg>`,
 	tools: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h7M12.5 4h1M2.5 8h1M6.5 8h7M2.5 12h5M10.5 12h3"/><circle cx="11" cy="4" r="1.5"/><circle cx="5" cy="8" r="1.5"/><circle cx="9" cy="12" r="1.5"/></svg>`,
 	keypad: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 6h1M9.5 6h1M5.5 10h1M9.5 10h1"/></svg>`,
+	frames: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="5" height="8" rx="1"/><rect x="9" y="4" width="5" height="8" rx="1"/><path d="M4.5 7.5v1M11.5 7.5v1"/></svg>`,
 	back: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.5 5 8l4.5 4.5"/></svg>`,
 };
 
@@ -58,6 +59,7 @@ app.innerHTML = `
       <button id="view-3d" data-view="3d">3D</button>
       <button id="view-2d" data-view="2d">Schematic</button>
     </div>
+    <button id="builder-open" class="icon-text" title="Build a flash pattern, frame by frame">${ICON.frames}<span>Pattern builder</span></button>
     <button id="controller-toggle" class="icon-text" aria-pressed="true" aria-controls="controller" title="Show or hide the controller">${ICON.keypad}<span>Controller</span></button>
     <button id="workbench-toggle" class="icon-text" aria-expanded="false" aria-controls="workbench" title="Segments, pattern editor, code editor and export">${ICON.tools}<span>Workbench</span></button>
     <button id="settings-open" class="icon-only" aria-label="Settings" title="Settings">${ICON.gear}</button>
@@ -105,7 +107,6 @@ app.innerHTML = `
     <aside class="workbench" id="workbench" aria-label="Workbench" hidden>
       <div class="tabs" role="tablist">
         <button class="tab-btn" data-tab="segments" role="tab">Segments</button>
-        <button class="tab-btn" data-tab="pattern" role="tab">Pattern</button>
         <button class="tab-btn" data-tab="code" role="tab">Code</button>
         <button class="tab-btn" data-tab="export" role="tab">Export</button>
         <span class="spacer"></span>
@@ -131,6 +132,15 @@ app.innerHTML = `
       <div id="upd-status" class="upd-status"></div>
     </div>
   </aside>
+
+  <section class="settings-page builder-page" id="builder-page" role="dialog" aria-label="Pattern builder" hidden>
+    <div class="settings-head">
+      <button id="builder-close" class="icon-text">${ICON.back}<span>Back</span></button>
+      <h2>Pattern builder</h2>
+      <span class="builder-for" id="builder-for"></span>
+    </div>
+    <div class="builder-body" id="builder-body"></div>
+  </section>
 
   <section class="settings-page" id="settings-page" role="dialog" aria-label="Settings" hidden>
     <div class="settings-head">
@@ -251,7 +261,7 @@ let current: CompiledComponent | null = null;
 let player: ComponentPlayer | null = null;
 let renderer: LightbarRenderer | null = null;
 let playing = true;
-type Tab = "segments" | "pattern" | "code" | "export";
+type Tab = "segments" | "code" | "export";
 let activeTab: Tab = "segments";
 let searchQuery = "";
 let activeCategory: string | null = null;
@@ -397,6 +407,34 @@ function setSettingsOpen(open: boolean) {
 		$("settings-close").focus();
 	}
 }
+/** The pattern builder is a page of its own, over the viewer. */
+function setBuilderOpen(open: boolean) {
+	if (open && !current) {
+		toast("Choose or create a lightbar first.");
+		return;
+	}
+	$("builder-page").hidden = !open;
+	if (!open) {
+		closePatternBuilder();
+		return;
+	}
+	setLibraryOpen(false);
+	$("builder-for").textContent = current!.title;
+	renderPatternBuilder($("builder-body"), current!, {
+		notify: toast,
+		onCommit: (updated, channel, mode) => {
+			setComponent(updated);
+			setBuilderOpen(false);
+			// Switch the new pattern on so it is the first thing seen.
+			player?.setMode(channel, mode);
+			renderDashboard();
+			if (activeTab === "segments") renderTab();
+			toast(`Pattern added. It runs on ${channel} · ${mode}.`);
+		},
+	});
+}
+$("builder-open").addEventListener("click", () => setBuilderOpen(true));
+$("builder-close").addEventListener("click", () => setBuilderOpen(false));
 $("settings-open").addEventListener("click", () => setSettingsOpen(true));
 $("settings-close").addEventListener("click", () => setSettingsOpen(false));
 document.querySelectorAll<HTMLAnchorElement>(".settings-nav a").forEach((a) =>
@@ -415,9 +453,10 @@ window.addEventListener("keydown", (e) => {
 	} else if (e.key === "Escape") {
 		if (!$("upd-modal").hidden) closeUpdateModal();
 		else if (!$("settings-page").hidden) setSettingsOpen(false);
+		else if (!$("builder-page").hidden && !typing) setBuilderOpen(false);
 		else if (!$("library-drawer").hidden) setLibraryOpen(false);
 		else if (!$("workbench").hidden && !typing) setWorkbenchOpen(false);
-	} else if (e.key === " " && !typing && !(e.target instanceof HTMLButtonElement) && $("settings-page").hidden) {
+	} else if (e.key === " " && !typing && !(e.target instanceof HTMLButtonElement) && $("settings-page").hidden && $("builder-page").hidden) {
 		e.preventDefault();
 		togglePlaying();
 	}
@@ -673,8 +712,7 @@ function newCustomLightbar() {
 	const compiled = compileComponent(blank, { id: "custom", defaultLightStatesByGroup: getDefaultLightStatesByGroup() });
 	setComponent(compiled);
 	setLibraryOpen(false);
-	setWorkbenchOpen(true);
-	setTab("pattern");
+	setBuilderOpen(true);
 }
 $("new-custom-btn").addEventListener("click", newCustomLightbar);
 $("empty-new").addEventListener("click", newCustomLightbar);
@@ -888,11 +926,6 @@ function renderTab() {
 		return;
 	}
 	if (activeTab === "segments") renderSegments(el);
-	else if (activeTab === "pattern")
-		renderPatternEditor(el, current, (updated) => {
-			setComponent(updated);
-			setTab("pattern");
-		});
 	else if (activeTab === "code")
 		renderCodeEditor(el, current, (updated) => {
 			setComponent(updated);

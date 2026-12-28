@@ -93,8 +93,16 @@ Everything else stays out of the way until asked for:
 
 - **Library**: click the lightbar's name (or press Ctrl+K) for a drawer with
   search and category filters. The app reopens the last lightbar at launch.
-- **Workbench**: Segments, Pattern editor, Code editor and Export, in a panel
-  that opens beside the viewer.
+- **Pattern builder**: its own page. The lightbar's lights are laid out as
+  they sit on the bar; pick a colour and click (or drag across) lights to turn
+  them on in the current frame. Frames play in order with a hold time each,
+  or, under Advanced, are arranged with the same blocks as Photon 2's
+  `sequence()` helper: Alternate, Single to Quint flash, FlashHold, Steady,
+  Gap and Sequential, each with Stretch and Repeat. The matching Lua is shown
+  as you go, an existing pattern can be copied in as a starting point, and a
+  preview plays on the board before anything is added to the lightbar.
+- **Workbench**: Segments, Code editor and Export, in a panel that opens
+  beside the viewer.
 - **Settings**: theme (system, dark, light), the viewer's backdrop, glow style,
   ray tracing and its quality, the frame-rate counter, component updates,
   model downloads, and clearing downloaded data.
@@ -237,7 +245,7 @@ access and are the natural first target if a suite is added.
 | `app/src/lua/` | In-browser Lua VM (fengari) and the GMod/Photon 2 shim. `sequence_builder.lua` and `default_light_states.lua` are copied verbatim from upstream. |
 | `app/src/render/` | The 3D viewer (three.js) and the 2D schematic canvas. |
 | `app/src/source/` | Readers for Source engine assets — `.mdl`/`.vvd`/`.vtx` models, `.vtf` textures, `.vmt` materials — and the on-demand asset fetcher. Pure functions, no DOM. |
-| `app/src/ui/` | Pattern editor, code editor, and export panels. |
+| `app/src/ui/` | Pattern builder, code editor, and export panels. |
 | `app/src-tauri/` | The desktop shell (Rust, Tauri): one window around the web app, with outside links sent to the system browser. |
 | `app/src/data/components/` | Bundled Photon 2 component sources (MIT; see `app/PHOTON2_LICENSE.txt`). |
 | `docs/` | Notes on where this tool diverges from Photon 2, and upstream bugs found along the way. |

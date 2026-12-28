@@ -82,11 +82,13 @@ appimage`) also works but carries its own copy of WebKitGTK and comes to about
 
 ## Interface
 
-The lightbar fills the window. Below it sits the **control box**, a switch
-panel modelled on an in-vehicle controller: a slide switch for the warning
-level, backlit keys for every other channel mode, and an arrow strip that mirrors
-the lightbar's own traffic-advisor lights (one LED per light, in the colour and
-at the moment the light itself is on). Keys the current lightbar does not respond to stay dark.
+The lightbar fills the window. Floating over it is the **controller**, a
+square switch panel modelled on an in-vehicle one: a slide switch for the
+warning level, backlit keys for every other channel mode, and a fixed row of
+eight amber LEDs. The LEDs follow the lightbar itself: the traffic advisor
+while an arrow is on, and the whole bar's flash pattern otherwise. Keys the
+current lightbar does not respond to stay dark. Drag the controller by its
+top edge (press twice to put it back), or hide it from the top bar.
 Everything else stays out of the way until asked for:
 
 - **Library**: click the lightbar's name (or press Ctrl+K) for a drawer with

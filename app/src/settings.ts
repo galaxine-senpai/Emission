@@ -15,7 +15,11 @@ export interface Settings {
 	rayTraced: boolean;
 	rtQuality: RtQuality;
 	showFps: boolean;
-	controlsCollapsed: boolean;
+	controllerShown: boolean;
+	/** Where the floating controller sits in the viewer, as fractions of
+	 * the free space (0 = left/top, 1 = right/bottom). */
+	controllerX: number;
+	controllerY: number;
 	/** Reopened at the next launch. */
 	lastComponent: string;
 }
@@ -28,7 +32,9 @@ const DEFAULTS: Settings = {
 	rayTraced: false,
 	rtQuality: "high",
 	showFps: false,
-	controlsCollapsed: false,
+	controllerShown: true,
+	controllerX: 0.5,
+	controllerY: 1,
 	lastComponent: "",
 };
 

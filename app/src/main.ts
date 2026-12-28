@@ -39,6 +39,7 @@ const ICON = {
 	close: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>`,
 	gear: `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.4" stroke-width="2.6" stroke-dasharray="2.12 2.12" stroke-linecap="butt"/><circle cx="8" cy="8" r="4.2"/><circle cx="8" cy="8" r="1.6"/></svg>`,
 	tools: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h7M12.5 4h1M2.5 8h1M6.5 8h7M2.5 12h5M10.5 12h3"/><circle cx="11" cy="4" r="1.5"/><circle cx="5" cy="8" r="1.5"/><circle cx="9" cy="12" r="1.5"/></svg>`,
+	keypad: `<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 6h1M9.5 6h1M5.5 10h1M9.5 10h1"/></svg>`,
 	back: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.5 5 8l4.5 4.5"/></svg>`,
 };
 
@@ -57,6 +58,7 @@ app.innerHTML = `
       <button id="view-3d" data-view="3d">3D</button>
       <button id="view-2d" data-view="2d">Schematic</button>
     </div>
+    <button id="controller-toggle" class="icon-text" aria-pressed="true" aria-controls="controller" title="Show or hide the controller">${ICON.keypad}<span>Controller</span></button>
     <button id="workbench-toggle" class="icon-text" aria-expanded="false" aria-controls="workbench" title="Segments, pattern editor, code editor and export">${ICON.tools}<span>Workbench</span></button>
     <button id="settings-open" class="icon-only" aria-label="Settings" title="Settings">${ICON.gear}</button>
   </header>
@@ -79,6 +81,13 @@ app.innerHTML = `
           <summary id="warnings-summary"></summary>
           <div id="warnings-list"></div>
         </details>
+        <div class="stage-tools">
+          <button id="reset-view" class="stage-chip">Reset view</button>
+          <button id="play-pause" class="stage-chip" title="Pause or resume (Space)">Pause</button>
+        </div>
+        <section class="controller-float" id="controller" aria-label="Controller" hidden>
+          <div class="dashboard" id="dashboard"></div>
+        </section>
         <div id="model-status" class="stage-chip" hidden></div>
         <div id="fps-label" class="stage-chip fps" hidden></div>
         <div id="model-consent" hidden>
@@ -91,18 +100,6 @@ app.innerHTML = `
         </div>
       </main>
 
-      <section class="controlbox" id="controlbox" aria-label="Control box">
-        <div class="controlbox-bar">
-          <button id="controls-collapse" class="icon-only small" aria-expanded="true" aria-controls="dashboard" title="Show or hide the controls">${ICON.chevron}</button>
-          <span class="controlbox-title">Control box</span>
-          <span class="derived-status" id="derived-status"></span>
-          <span class="spacer"></span>
-          <button id="reset-view" class="quiet">Reset view</button>
-          <button id="reset-dash" class="quiet">All off</button>
-          <button id="play-pause" class="quiet" title="Pause or resume (Space)">Pause</button>
-        </div>
-        <div class="dashboard" id="dashboard"></div>
-      </section>
     </div>
 
     <aside class="workbench" id="workbench" aria-label="Workbench" hidden>
@@ -437,8 +434,9 @@ function syncSettingsControls() {
 		box.checked = s[box.dataset.setting as keyof Settings] === true;
 	});
 	$("fps-label").hidden = !s.showFps;
-	$("controlbox").classList.toggle("collapsed", s.controlsCollapsed);
-	$("controls-collapse").setAttribute("aria-expanded", String(!s.controlsCollapsed));
+	$("controller-toggle").setAttribute("aria-pressed", String(s.controllerShown));
+	$("controller-toggle").classList.toggle("active", s.controllerShown);
+	placeController();
 }
 document.querySelectorAll<HTMLElement>(".segmented[data-setting]").forEach((group) => {
 	group.querySelectorAll<HTMLButtonElement>("button").forEach((b) =>
@@ -448,7 +446,7 @@ document.querySelectorAll<HTMLElement>(".segmented[data-setting]").forEach((grou
 document.querySelectorAll<HTMLInputElement>("input[data-setting]").forEach((box) => {
 	box.addEventListener("change", () => setSetting(box.dataset.setting as keyof Settings, box.checked as never));
 });
-$("controls-collapse").addEventListener("click", () => setSetting("controlsCollapsed", !settings().controlsCollapsed));
+$("controller-toggle").addEventListener("click", () => setSetting("controllerShown", !settings().controllerShown));
 onSettingChange((s, key) => {
 	syncSettingsControls();
 	if (key === "glow") viewer3d?.setGlowStyle(s.glow);
@@ -916,79 +914,91 @@ interface KeySpec {
 	label: string;
 }
 const key = (channel: string, mode: string, caption: string, label: string): KeySpec => ({ channel, mode, caption, label });
-const TOP_KEYS: KeySpec[] = [
-	key("Emergency.SceneForward", "ON", "Scene", "FWD"),
-	key("Emergency.SceneForward", "FLOOD", "Scene", "FLOOD"),
+/** The keypad, six keys to a row. */
+const KEYS: KeySpec[] = [
+	key("Emergency.Directional", "LEFT", "Arrow", "LEFT"),
+	key("Emergency.Directional", "CENOUT", "Arrow", "OUT"),
+	key("Emergency.Directional", "RIGHT", "Arrow", "RIGHT"),
 	key("Emergency.SceneLeft", "ON", "Alley", "LEFT"),
+	key("Emergency.SceneForward", "ON", "Scene", "FWD"),
 	key("Emergency.SceneRight", "ON", "Alley", "RIGHT"),
+
+	key("Emergency.SceneForward", "FLOOD", "Scene", "FLOOD"),
 	key("Emergency.Marker", "ON", "Marker", "ON"),
 	key("Emergency.Cut", "FRONT", "Cut", "FRONT"),
 	key("Emergency.Cut", "REAR", "Cut", "REAR"),
 	key("Vehicle.Engine", "ON", "Engine", "ON"),
-];
-const CLUSTER_KEYS: KeySpec[] = [
-	key("Vehicle.Lights", "HEADLIGHTS", "Lights", "HEAD"),
-	key("Vehicle.Lights", "PARKING", "Lights", "PARK"),
-	key("Vehicle.Lights", "AUTO", "Lights", "AUTO"),
-	key("Vehicle.Ambient", "OFF", "Ambient", "OFF"),
-	key("Vehicle.Ambient", "DARK", "Ambient", "DARK"),
 	key("Vehicle.Brake", "BRAKE", "Brake", "ON"),
+
 	key("Vehicle.Signal", "LEFT", "Signal", "LEFT"),
 	key("Vehicle.Signal", "HAZARD", "Signal", "HAZ"),
 	key("Vehicle.Signal", "RIGHT", "Signal", "RIGHT"),
+	key("Vehicle.Lights", "PARKING", "Lights", "PARK"),
+	key("Vehicle.Lights", "HEADLIGHTS", "Lights", "HEAD"),
+	key("Vehicle.Lights", "AUTO", "Lights", "AUTO"),
+
 	key("Vehicle.Transmission", "PARK", "Gear", "P"),
 	key("Vehicle.Transmission", "REVERSE", "Gear", "R"),
 	key("Vehicle.Transmission", "DRIVE", "Gear", "D"),
-];
-const WIDE_KEYS: KeySpec[] = [
-	key("Emergency.Directional", "LEFT", "Arrow", "LEFT"),
-	key("Emergency.Directional", "CENOUT", "Arrow", "CENTRE OUT"),
-	key("Emergency.Directional", "RIGHT", "Arrow", "RIGHT"),
+	key("Vehicle.Ambient", "OFF", "Ambient", "OFF"),
+	key("Vehicle.Ambient", "DARK", "Ambient", "DARK"),
 ];
 const WARNING = "Emergency.Warning";
-// A standard mode added upstream later still gets a key, in the cluster.
+// A standard mode added upstream later still gets a key, at the end.
 {
-	const placed = new Set([...TOP_KEYS, ...CLUSTER_KEYS, ...WIDE_KEYS].map((k) => `${k.channel}/${k.mode}`));
+	const placed = new Set(KEYS.map((k) => `${k.channel}/${k.mode}`));
 	for (const [channel, modes] of Object.entries(STANDARD_CHANNELS)) {
 		if (channel === WARNING) continue;
 		for (const mode of modes) {
-			if (!placed.has(`${channel}/${mode}`)) CLUSTER_KEYS.push(key(channel, mode, channel.split(".").pop()!, mode));
+			if (!placed.has(`${channel}/${mode}`)) KEYS.push(key(channel, mode, channel.split(".").pop()!, mode));
 		}
 	}
 }
 
 const DIRECTIONAL = "Emergency.Directional";
-const ADVISOR_MAX_LEDS = 10;
-/** Element indices behind each LED of the controller's arrow strip, left to
- * right as the driver sees them. */
-let advisor: number[][] = [];
-let advisorLeds: HTMLElement[] = [];
-let advisorShown: string[] = [];
+/** The controller's indicator strip: a fixed row of amber LEDs, like the one
+ * on a real switch panel. Each holds the element indices it stands for. */
+const STRIP_DOTS = 8;
+/** Element kinds that are not lamps: moving parts, sounds, and material
+ * swaps (which report full intensity whatever state they are in). */
+const NOT_LIGHTS = new Set(["Bone", "Sound", "Sub"]);
+interface StripLayout {
+	/** The traffic advisor's lights, shown while an arrow mode is on. */
+	advisor: number[][];
+	/** Every light on the bar by where it sits, shown otherwise. */
+	all: number[][];
+}
+let strip: StripLayout = { advisor: [], all: [] };
+let stripFor: CompiledComponent | null = null;
+let stripLeds: HTMLElement[] = [];
+let stripShown: number[] = [];
 
-/** Work out which of the lightbar's lights are its traffic advisor, and
- * lay them out left to right: the elements of every segment a Directional
- * mode drives, grouped by where they sit across the bar (front and rear
- * lights at the same spot share an LED). */
-function advisorLayout(c: CompiledComponent): number[][] {
-	const modes = c.inputs[DIRECTIONAL];
-	if (!modes) return [];
+/** Work out which lights each LED of the strip stands for, left to right as
+ * the driver sees them. The advisor is the elements of every segment a
+ * Directional mode drives, grouped by where they sit across the bar (front
+ * and rear lights at the same spot share an LED). */
+function stripLayout(c: CompiledComponent): StripLayout {
+	const byIndex = new Map(c.elements.map((e) => [e.index, e]));
+	const isLight = (e: (typeof c.elements)[number] | undefined): e is (typeof c.elements)[number] => !!e && !NOT_LIGHTS.has(e.templateGroup);
+	const lights = c.elements.filter(isLight);
+	if (lights.length === 0) return { advisor: [], all: [] };
 	const lit = (name: string | undefined) => !!name && name !== "OFF" && name !== "PASS";
+
+	const modes = c.inputs[DIRECTIONAL] ?? {};
 	const used = new Set<number>();
 	for (const assignments of Object.values(modes)) {
 		for (const segName of Object.keys(assignments)) {
 			const seg = c.segments[segName];
 			if (!seg) continue;
 			for (const frame of Object.values(seg.frames)) {
-				for (const [index, state] of Object.entries(frame.assignments)) if (lit(state)) used.add(Number(index));
+				for (const [index, state] of Object.entries(frame.assignments)) if (lit(state) && isLight(byIndex.get(Number(index)))) used.add(Number(index));
 			}
 		}
 	}
-	const byIndex = new Map(c.elements.map((e) => [e.index, e]));
-	const els = [...used].map((i) => byIndex.get(i)).filter((e): e is NonNullable<typeof e> => !!e && e.templateGroup !== "Bone" && e.templateGroup !== "Sound");
-	if (els.length === 0) return [];
 
 	// Across the bar is whichever horizontal axis the lights spread along.
-	const span = (axis: "x" | "y") => Math.max(...els.map((e) => e.position[axis])) - Math.min(...els.map((e) => e.position[axis]));
+	const basis = used.size ? [...used].map((i) => byIndex.get(i)!) : lights;
+	const span = (axis: "x" | "y") => Math.max(...basis.map((e) => e.position[axis])) - Math.min(...basis.map((e) => e.position[axis]));
 	const axis: "x" | "y" = span("x") >= span("y") ? "x" : "y";
 	const along = (index: number) => byIndex.get(index)!.position[axis];
 
@@ -1001,7 +1011,7 @@ function advisorLayout(c: CompiledComponent): number[][] {
 			const seg = c.segments[segName];
 			const steps = seg?.sequences[assignment.sequence]?.steps ?? [];
 			const centres = steps
-				.map((step) => Object.entries(seg.frames[step]?.assignments ?? {}).filter(([, st]) => lit(st)).map(([i]) => Number(i)).filter((i) => used.has(i) && byIndex.has(i)))
+				.map((step) => Object.entries(seg.frames[step]?.assignments ?? {}).filter(([, st]) => lit(st)).map(([i]) => Number(i)).filter((i) => used.has(i)))
 				.filter((list) => list.length > 0)
 				.map((list) => list.reduce((sum, i) => sum + along(i), 0) / list.length);
 			if (centres.length > 1) total += centres.reduce((a, b) => a + b, 0) / centres.length - centres[0];
@@ -1009,40 +1019,56 @@ function advisorLayout(c: CompiledComponent): number[][] {
 		return total;
 	};
 	const leftSign = Math.sign(drift("LEFT")) || -Math.sign(drift("RIGHT")) || -1;
+	const at = (index: number) => along(index) * -leftSign;
 
-	const sorted = els.map((e) => ({ index: e.index, at: e.position[axis] * -leftSign })).sort((a, b) => a.at - b.at);
-	const width = sorted[sorted.length - 1].at - sorted[0].at;
-	const groups: number[][] = [];
-	let groupAt = -Infinity;
-	for (const e of sorted) {
-		if (e.at - groupAt > Math.max(0.5, width * 0.01)) {
-			groups.push([]);
-			groupAt = e.at;
+	// Advisor: one group per position, then spread over the fixed LEDs in
+	// order, so an eight-head advisor maps one to one and any other count
+	// still sweeps the same way.
+	const advisor: number[][] = [];
+	if (used.size) {
+		const sorted = [...used].sort((a, b) => at(a) - at(b));
+		const width = at(sorted[sorted.length - 1]) - at(sorted[0]);
+		const groups: number[][] = [];
+		let groupAt = -Infinity;
+		for (const index of sorted) {
+			if (at(index) - groupAt > Math.max(0.5, width * 0.01)) {
+				groups.push([]);
+				groupAt = at(index);
+			}
+			groups[groups.length - 1].push(index);
 		}
-		groups[groups.length - 1].push(e.index);
+		for (let d = 0; d < STRIP_DOTS; d++) advisor.push([]);
+		if (groups.length >= STRIP_DOTS) groups.forEach((g, i) => advisor[Math.floor((i * STRIP_DOTS) / groups.length)].push(...g));
+		else for (let d = 0; d < STRIP_DOTS; d++) advisor[d].push(...groups[Math.floor((d * groups.length) / STRIP_DOTS)]);
 	}
-	if (groups.length <= ADVISOR_MAX_LEDS) return groups;
-	// More lights than the strip has room for: share them out evenly.
-	const bins: number[][] = Array.from({ length: ADVISOR_MAX_LEDS }, () => []);
-	groups.forEach((g, i) => bins[Math.floor((i * ADVISOR_MAX_LEDS) / groups.length)].push(...g));
-	return bins;
+
+	// Everything else: by position, so the strip is a small picture of the bar.
+	const all: number[][] = Array.from({ length: STRIP_DOTS }, () => []);
+	const lo = Math.min(...lights.map((e) => at(e.index)));
+	const hi = Math.max(...lights.map((e) => at(e.index)));
+	for (const e of lights) {
+		const t = hi > lo ? (at(e.index) - lo) / (hi - lo) : 0.5;
+		all[Math.min(STRIP_DOTS - 1, Math.floor(t * STRIP_DOTS))].push(e.index);
+	}
+	return { advisor, all };
 }
 
-/** Light the arrow strip from the lightbar's own lights. */
-function updateArrowStrip(states: Record<number, { color: { r: number; g: number; b: number }; intensity: number }>) {
-	for (let i = 0; i < advisorLeds.length; i++) {
-		let best: (typeof states)[number] | null = null;
-		for (const index of advisor[i]) {
+/** Light the strip from the lightbar's own lights: the traffic advisor while
+ * an arrow is on, the whole bar's pattern otherwise. Always amber. */
+function updateStrip(states: Record<number, { name?: string; intensity: number }>) {
+	if (stripLeds.length === 0) return;
+	const source = player?.getMode(DIRECTIONAL) && strip.advisor.length ? strip.advisor : strip.all;
+	for (let i = 0; i < stripLeds.length; i++) {
+		let level = 0;
+		for (const index of source[i] ?? []) {
 			const st = states[index];
-			if (st && st.intensity > (best?.intensity ?? 0.02)) best = st;
+			if (st && st.name !== "OFF") level = Math.max(level, st.intensity);
 		}
-		const css = best ? `rgb(${Math.round(best.color.r)} ${Math.round(best.color.g)} ${Math.round(best.color.b)} / ${Math.min(1, best.intensity).toFixed(2)})` : "";
-		if (advisorShown[i] === css) continue;
-		advisorShown[i] = css;
-		const led = advisorLeds[i];
-		if (css) led.style.setProperty("--led", css);
-		else led.style.removeProperty("--led");
-		led.classList.toggle("on", css !== "");
+		level = level < 0.05 ? 0 : Math.round(Math.min(1, level) * 10) / 10;
+		if (stripShown[i] === level) continue;
+		stripShown[i] = level;
+		stripLeds[i].style.setProperty("--level", String(level));
+		stripLeds[i].classList.toggle("on", level > 0);
 	}
 }
 
@@ -1054,66 +1080,68 @@ function setChannelMode(channel: string, mode: string | null) {
 	if (activeTab === "segments") renderTab();
 }
 
-/** The control box: a switch panel like the one in the vehicle. A slide
- * switch sets the warning level, backlit keys toggle everything else, and
- * keys the lightbar does not respond to stay dark. */
+/** The controller: a switch panel like the one in the vehicle, floating
+ * over the viewer. A slide switch sets the warning level, backlit keys
+ * toggle everything else, and keys the lightbar does not respond to stay
+ * dark. */
 function renderDashboard() {
 	invalidate();
 	const el = $("dashboard");
 	el.textContent = "";
-	const derived = $("derived-status");
-	derived.textContent = "";
+	stripLeds = [];
+	stripShown = [];
 	if (!current || !player) {
-		el.innerHTML = `<div class="empty-state">The controller appears here once a lightbar is chosen.</div>`;
+		placeController();
 		return;
 	}
 	const responds = (channel: string, mode: string) => !!current!.inputs[channel]?.[mode] || channelDrivesVirtualOutput(channel);
 
-	const makeKey = (spec: KeySpec) => {
-		const btn = document.createElement("button");
-		btn.className = "key";
-		const active = player!.getMode(spec.channel) === spec.mode;
-		btn.classList.toggle("active", active);
-		btn.classList.toggle("inert", !responds(spec.channel, spec.mode));
-		btn.setAttribute("aria-pressed", String(active));
-		btn.title = `${spec.channel} · ${spec.mode}` + (responds(spec.channel, spec.mode) ? "" : " (this lightbar does not respond to it)");
-		const caption = document.createElement("span");
-		caption.className = "key-caption";
-		caption.textContent = spec.caption;
-		const label = document.createElement("span");
-		label.className = "key-label";
-		label.textContent = spec.label;
-		btn.append(caption, label);
-		btn.onclick = () => setChannelMode(spec.channel, active ? null : spec.mode);
-		return btn;
-	};
-	const keyRow = (className: string, specs: KeySpec[]) => {
-		const row = document.createElement("div");
-		row.className = className;
-		for (const spec of specs) row.append(makeKey(spec));
-		return row;
-	};
-
 	const housing = document.createElement("div");
 	housing.className = "controller";
-	housing.append(keyRow("keys keys-top", TOP_KEYS));
 
-	// Slide switch: OFF plus one stop per warning level.
-	const side = document.createElement("div");
-	side.className = "controller-side";
-	const plate = document.createElement("div");
+	// Top edge: the nameplate doubles as the handle the controller is moved by.
+	const head = document.createElement("div");
+	head.className = "controller-head";
+	head.dataset.drag = "";
+	head.title = "Drag to move. Double-click to put it back.";
+	const plate = document.createElement("span");
 	plate.className = "controller-plate";
 	plate.textContent = "Emission";
-	const levels = STANDARD_CHANNELS[WARNING];
-	const level = levels.indexOf(player.getMode(WARNING) ?? "") + 1; // 0 = off
+	const allOff = document.createElement("button");
+	allOff.className = "controller-util";
+	allOff.textContent = "All off";
+	allOff.onclick = () => {
+		player?.reset();
+		renderDashboard();
+		if (activeTab === "segments") renderTab();
+	};
+	const hide = document.createElement("button");
+	hide.className = "controller-util";
+	hide.textContent = "Hide";
+	hide.title = "Hide the controller (bring it back from the top bar)";
+	hide.onclick = () => setSetting("controllerShown", false);
+	head.append(plate, allOff, hide);
+	housing.append(head);
+
+	// Indicator strip, lit every frame from the lightbar (see updateStrip).
+	if (stripFor !== current) {
+		strip = stripLayout(current);
+		stripFor = current;
+	}
 	const leds = document.createElement("div");
-	leds.className = "level-leds";
+	leds.className = "led-strip";
 	leds.setAttribute("aria-hidden", "true");
-	for (let i = 1; i <= levels.length; i++) {
+	leds.title = "Mirrors the traffic advisor while an arrow is on, and the lightbar's pattern otherwise";
+	for (let i = 0; i < STRIP_DOTS; i++) {
 		const led = document.createElement("span");
-		if (i <= level) led.className = "on";
+		stripLeds.push(led);
 		leds.append(led);
 	}
+	housing.append(leds);
+
+	// Slide switch: OFF plus one stop per warning level.
+	const levels = STANDARD_CHANNELS[WARNING];
+	const level = levels.indexOf(player.getMode(WARNING) ?? "") + 1; // 0 = off
 	const slide = document.createElement("div");
 	slide.className = "slide";
 	slide.setAttribute("role", "radiogroup");
@@ -1129,47 +1157,121 @@ function renderDashboard() {
 		stop.setAttribute("role", "radio");
 		stop.setAttribute("aria-checked", String(i === level));
 		stop.classList.toggle("inert", i > 0 && !responds(WARNING, mode));
+		stop.classList.toggle("reached", i > 0 && i <= level);
 		stop.textContent = i === 0 ? "OFF" : String(i);
 		stop.title = i === 0 ? "Warning off" : `${WARNING} · ${mode}`;
 		stop.onclick = () => setChannelMode(WARNING, i === 0 ? null : mode);
 		slide.append(stop);
 	});
-	side.append(plate, leds, slide);
-	housing.append(side);
+	housing.append(slide);
 
-	housing.append(keyRow("keys keys-cluster", CLUSTER_KEYS));
-
-	// Arrow strip: one LED per traffic-advisor light on the lightbar, lit
-	// from the lights' real state every frame (see updateArrowStrip).
-	const arrows = document.createElement("div");
-	arrows.className = "arrow-strip " + (player.getMode(DIRECTIONAL) ?? "off").toLowerCase();
-	arrows.setAttribute("aria-hidden", "true");
-	arrows.append(Object.assign(document.createElement("i"), { className: "head left" }));
-	advisor = advisorLayout(current);
-	advisorLeds = [];
-	advisorShown = [];
-	for (let i = 0; i < (advisor.length || 6); i++) {
-		const led = document.createElement("span");
-		if (advisor.length) advisorLeds.push(led);
-		arrows.append(led);
+	const keys = document.createElement("div");
+	keys.className = "keys";
+	for (const spec of KEYS) {
+		const btn = document.createElement("button");
+		btn.className = "key";
+		const active = player.getMode(spec.channel) === spec.mode;
+		const live = responds(spec.channel, spec.mode);
+		btn.classList.toggle("active", active);
+		btn.classList.toggle("inert", !live);
+		btn.setAttribute("aria-pressed", String(active));
+		btn.title = `${spec.channel} · ${spec.mode}` + (live ? "" : " (this lightbar does not respond to it)");
+		const caption = document.createElement("span");
+		caption.className = "key-caption";
+		caption.textContent = spec.caption;
+		const label = document.createElement("span");
+		label.className = "key-label";
+		label.textContent = spec.label;
+		btn.append(caption, label);
+		btn.onclick = () => setChannelMode(spec.channel, active ? null : spec.mode);
+		keys.append(btn);
 	}
-	arrows.append(Object.assign(document.createElement("i"), { className: "head right" }));
-	arrows.title = advisor.length ? "The lightbar's traffic-advisor lights, as they are right now" : "This lightbar has no traffic advisor";
-	housing.append(arrows);
-
-	housing.append(keyRow("keys keys-wide", WIDE_KEYS));
-	el.append(housing);
+	housing.append(keys);
 
 	// channel and mode originate from COMPONENT.VirtualOutputs -- set as
 	// text, not interpolated HTML.
-	for (const channel of Object.keys(current.virtualOutputs)) {
-		const mode = player.getMode(channel);
-		const chip = document.createElement("span");
-		chip.className = "derived" + (mode ? " on" : "");
-		chip.textContent = mode ? `${channel} → ${mode}` : channel;
-		chip.title = "A channel this lightbar derives from the others";
-		derived.append(chip);
+	const outputs = Object.keys(current.virtualOutputs);
+	if (outputs.length) {
+		const derived = document.createElement("div");
+		derived.className = "derived-status";
+		for (const channel of outputs) {
+			const mode = player.getMode(channel);
+			const chip = document.createElement("span");
+			chip.className = "derived" + (mode ? " on" : "");
+			chip.textContent = mode ? `${channel} → ${mode}` : channel;
+			chip.title = "A channel this lightbar derives from the others";
+			derived.append(chip);
+		}
+		housing.append(derived);
 	}
+	el.append(housing);
+	placeController();
+}
+
+// The controller floats over the viewer. It is shrunk to fit a small
+// viewer, and remembers where it was dragged to as a share of the free
+// space, so it keeps its corner when the window changes size.
+const CONTROLLER_MARGIN = 12;
+function controllerRoom() {
+	const box = $("controller");
+	const stage = $("stage");
+	const scale = Math.max(0.5, Math.min(1, (stage.clientWidth - CONTROLLER_MARGIN * 2) / box.offsetWidth, (stage.clientHeight - CONTROLLER_MARGIN * 2) / box.offsetHeight));
+	return {
+		scale,
+		w: Math.max(0, stage.clientWidth - CONTROLLER_MARGIN * 2 - box.offsetWidth * scale),
+		h: Math.max(0, stage.clientHeight - CONTROLLER_MARGIN * 2 - box.offsetHeight * scale),
+	};
+}
+function placeController(x = settings().controllerX, y = settings().controllerY) {
+	const box = $("controller");
+	box.hidden = !settings().controllerShown || !current;
+	if (box.hidden) return;
+	const room = controllerRoom();
+	box.style.transform = `scale(${room.scale.toFixed(3)})`;
+	box.style.left = `${CONTROLLER_MARGIN + Math.min(1, Math.max(0, x)) * room.w}px`;
+	box.style.top = `${CONTROLLER_MARGIN + Math.min(1, Math.max(0, y)) * room.h}px`;
+}
+{
+	const box = $("controller");
+	let drag: { dx: number; dy: number; x: number; y: number } | null = null;
+	let lastDown = 0;
+	box.addEventListener("pointerdown", (e) => {
+		const target = e.target as HTMLElement;
+		if (e.button !== 0 || !target.closest("[data-drag]") || target.closest("button")) return;
+		// A second press straight after the first puts it back. (Not a
+		// dblclick listener: the captured pointer retargets those events.)
+		if (e.timeStamp - lastDown < 350) {
+			lastDown = 0;
+			setSetting("controllerX", 0.5);
+			setSetting("controllerY", 1);
+			return;
+		}
+		lastDown = e.timeStamp;
+		const rect = box.getBoundingClientRect();
+		drag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, x: settings().controllerX, y: settings().controllerY };
+		box.setPointerCapture(e.pointerId);
+		box.classList.add("dragging");
+		e.preventDefault();
+	});
+	box.addEventListener("pointermove", (e) => {
+		if (!drag) return;
+		const stage = $("stage").getBoundingClientRect();
+		const room = controllerRoom();
+		drag.x = room.w ? (e.clientX - drag.dx - stage.left - CONTROLLER_MARGIN) / room.w : 0.5;
+		drag.y = room.h ? (e.clientY - drag.dy - stage.top - CONTROLLER_MARGIN) / room.h : 1;
+		drag.x = Math.min(1, Math.max(0, drag.x));
+		drag.y = Math.min(1, Math.max(0, drag.y));
+		placeController(drag.x, drag.y);
+	});
+	const drop = () => {
+		if (!drag) return;
+		setSetting("controllerX", drag.x);
+		setSetting("controllerY", drag.y);
+		drag = null;
+		box.classList.remove("dragging");
+	};
+	box.addEventListener("pointerup", drop);
+	box.addEventListener("pointercancel", drop);
 }
 
 function renderSegments(el: HTMLElement) {
@@ -1216,24 +1318,12 @@ function togglePlaying() {
 	invalidate(); // repaint the final settled frame on pause / pick straight back up on resume
 }
 $("play-pause").addEventListener("click", togglePlaying);
-$("reset-dash").addEventListener("click", () => {
-	player?.reset();
-	renderDashboard();
-	if (activeTab === "segments") renderTab();
-});
-
-// The controller is drawn at a fixed size and shrunk to fit a narrow window.
-const CONTROLLER_WIDTH = 860;
-new ResizeObserver(([entry]) => {
-	const scale = Math.min(1, (entry.contentRect.width - 24) / CONTROLLER_WIDTH);
-	$("dashboard").style.setProperty("--controller-scale", scale.toFixed(3));
-}).observe($("controlbox"));
-
 // The stage changes size when the window does, and also when the workbench
-// or the control box opens and closes.
+// opens and closes.
 new ResizeObserver(() => {
 	renderer?.resize();
 	if (viewMode === "3d") viewer3d?.resize();
+	placeController();
 	invalidate();
 }).observe($("stage"));
 
@@ -1254,7 +1344,7 @@ function loop(t: number) {
 	if (player && renderer && (playing || needsRender)) {
 		if (playing) player.advance(dt);
 		const states = player.getElementStates();
-		updateArrowStrip(states);
+		updateStrip(states);
 		if (viewMode === "3d" && viewer3d) viewer3d.draw(states, player.getBoneAngles(), player.simTimeMs / 1000);
 		else renderer.draw(states);
 		needsRender = false;

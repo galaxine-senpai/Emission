@@ -32,7 +32,7 @@ export type ModelStatus =
 import { layerColor } from "../engine/color";
 import type { BlendPair, RGB } from "../engine/types";
 import { MAX_RT_LIGHTS, rtUniforms, setRayTraceGeometry, setRayTraceQuality, setRayTraced, type RayTraceQuality } from "./rayTrace";
-import { LAYER_BLOOM, LAYER_MESH_SRC, LAYER_OCCLUDER, LAYER_PREPASS, PhotonBloomPass, makeLdrTarget } from "./photonBloom";
+import { LAYER_BLOOM, LAYER_MESH_SRC, LAYER_OCCLUDER, PhotonBloomPass, makeLdrTarget } from "./photonBloom";
 
 const DEG = Math.PI / 180;
 // Sprite sizes from cl_render_light_2d.lua, in Source units for a Scale = 1
@@ -103,47 +103,23 @@ function softRectTexture(): THREE.Texture {
 	return t;
 }
 
-/** The main scene pass, with an optional depth pre-pass.
+/** Depth pre-pass for the ray-traced view.
  *
  * Ray-traced materials are expensive per pixel, and a model is many
  * overlapping parts: drawn straight, every hidden surface is ray traced and
- * then painted over. With the pre-pass on, the opaque model is first drawn
- * to the depth buffer alone, so in the colour pass the graphics card's
- * early depth test throws hidden pixels away before their shader runs and
- * each pixel is ray traced once. */
-class DepthPrepassRenderPass extends RenderPass {
-	prepass = false;
-	// Pushed back a hair so the real surfaces, drawn with a different
-	// shader, still pass the depth test against their own pre-pass depth.
-	private depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
-
-	render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean) {
-		if (!this.prepass) {
-			this.clear = true;
-			super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-			return;
-		}
-		const scene = this.scene as THREE.Scene;
-		const camera = this.camera as THREE.Camera;
-		const autoClear = renderer.autoClear;
-		const background = scene.background;
-		const mask = camera.layers.mask;
-		renderer.autoClear = false;
-		renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
-		renderer.clear();
-		scene.background = null;
-		scene.overrideMaterial = this.depthOnly;
-		camera.layers.set(LAYER_PREPASS);
-		renderer.render(scene, camera);
-		camera.layers.mask = mask;
-		scene.overrideMaterial = null;
-		scene.background = background;
-		renderer.autoClear = autoClear;
-		// The colour pass keeps the depth just laid down.
-		this.clear = false;
-		super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-	}
-}
+ * then painted over. So each opaque model part gets a twin that writes depth
+ * only and is drawn first. The graphics card's early depth test then throws
+ * hidden pixels away before their shader runs, and each pixel is ray traced
+ * once.
+ *
+ * The twins are drawn in the same render as everything else, not in a pass
+ * of their own: the frame is multisampled, and its buffers are discarded
+ * between renders on a real graphics card.
+ *
+ * Pushed back a hair so the real surfaces, drawn with a different shader,
+ * still pass the depth test against their own pre-pass depth. */
+const PREPASS_MATERIAL = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
+const PREPASS_ORDER = -1000;
 
 const BACKDROPS = {
 	dark: ["#151925", "#0b0d14", "#050609"],
@@ -258,7 +234,6 @@ export class Viewer3D {
 	private camera = new THREE.PerspectiveCamera(32, 1, 1, 5000);
 	private controls: OrbitControls;
 	private composer: EffectComposer;
-	private scenePass!: DepthPrepassRenderPass;
 	private bloom: PhotonBloomPass;
 	private root = new THREE.Group();
 	private built: Built | null = null;
@@ -329,8 +304,7 @@ export class Viewer3D {
 		// 8-bit frame, like the game's: the subtractive glow layers rely on
 		// the picture clamping at black.
 		this.composer = new EffectComposer(this.renderer, makeLdrTarget(1, 1, true, 4));
-		this.scenePass = new DepthPrepassRenderPass(this.scene, this.camera);
-		this.composer.addPass(this.scenePass);
+		this.composer.addPass(new RenderPass(this.scene, this.camera));
 		this.bloom = new PhotonBloomPass(this.scene, this.camera);
 		this.composer.addPass(this.bloom);
 
@@ -673,7 +647,10 @@ export class Viewer3D {
 			else if (el.templateGroup === "Projected") {
 				const node = new THREE.Object3D();
 				node.position.set(el.position.x, el.position.y, el.position.z);
-				node.quaternion.copy(angleQuat(el.angle.p, el.angle.y, el.angle.r));
+				// Projected lights share the 2D lights' built-in quarter turn:
+				// the Vision SLR's alley lights are authored at yaw -6 and 186
+				// and shine out of the ends of the bar, along Y.
+				node.quaternion.copy(ROTATION_2D).multiply(angleQuat(el.angle.p, el.angle.y, el.angle.r));
 				parent.add(node);
 				{
 					// The beam's cone, from the projected texture's field of view.
@@ -1027,10 +1004,17 @@ export class Viewer3D {
 				const mat = m.material as THREE.Material;
 				if (mat.transparent) m.layers.disable(LAYER_OCCLUDER);
 				else m.layers.enable(LAYER_OCCLUDER);
-				if (mat.transparent || mat.alphaTest > 0 || !mat.depthWrite) m.layers.disable(LAYER_PREPASS);
-				else m.layers.enable(LAYER_PREPASS);
+				const wanted = rt && mat.visible && !mat.transparent && mat.alphaTest === 0 && mat.depthWrite && mat.side !== THREE.BackSide;
+				let twin = m.userData.prepass as THREE.Mesh | undefined;
+				if (wanted && !twin) {
+					twin = new THREE.Mesh(m.geometry, PREPASS_MATERIAL);
+					twin.renderOrder = PREPASS_ORDER;
+					m.userData.prepass = twin;
+					m.add(twin);
+					twin.updateMatrixWorld(true);
+				}
+				if (twin) twin.visible = wanted;
 			}
-			this.scenePass.prepass = rt;
 
 			for (const l of built.lights2d) {
 				const s = states[l.index];

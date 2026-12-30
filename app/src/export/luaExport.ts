@@ -7,7 +7,14 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function luaString(s: string): string {
-	return `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+	// Escape control whitespace too: a multi-line value (e.g. a `[[ ]]` StateMap)
+	// must not emit raw newlines, which would break the "..." literal.
+	return `"${String(s)
+		.replace(/\\/g, "\\\\")
+		.replace(/"/g, '\\"')
+		.replace(/\n/g, "\\n")
+		.replace(/\r/g, "\\r")
+		.replace(/\t/g, "\\t")}"`;
 }
 
 function luaNumber(n: number): string {

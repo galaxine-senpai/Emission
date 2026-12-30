@@ -151,7 +151,7 @@ function applyFeatures(raw: RawComponent): RawComponent {
 	if (features.AutomaticHeadlights) {
 		// First satisfied entry wins (see player.ts), so PARKING -- whose
 		// conditions are a superset of HEADLIGHTS' -- has to come first. Matches
-		// upstream SetupAutomaticVehicleLighting as of Photon 2 6d9ef86.
+		// upstream SetupAutomaticVehicleLighting as of Photon 2 photon-v2.2 (64e2a198).
 		virtualOutputs["Vehicle.AutomaticLighting"] = [
 			{
 				Mode: "PARKING",

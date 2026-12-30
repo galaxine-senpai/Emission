@@ -15,7 +15,7 @@ import { library, overlayRemoteSources } from "./index";
 
 const OWNER = "photonle";
 const REPO = "Photon-v2";
-const REF = "main"; // track the branch; changes are reviewed before they apply
+const REF = "photon-v2.2"; // pre-release branch, still moving; changes are reviewed before they apply
 const DIR = "lua/photon-v2/library/components";
 const LIST_URL = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${DIR}?ref=${REF}`;
 

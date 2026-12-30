@@ -206,7 +206,8 @@ and refreshes the file list after pulling upstream.
 ## Component updates
 
 The bundled component sources are a snapshot of the upstream Photon 2
-`lua/photon-v2/library/components` directory. **Check GitHub for updates** in
+`lua/photon-v2/library/components` directory, tracking the in-progress
+`photon-v2.2` pre-release branch. **Check GitHub for updates** in
 Settings (off by default) compares that directory's current git blob
 hashes against the shipped manifest, with no downloads, and lists any
 added / modified / removed files by title. Nothing is fetched or loaded until

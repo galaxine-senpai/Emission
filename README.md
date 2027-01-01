@@ -224,10 +224,13 @@ model this introduces.
 
 `.github/workflows/ci.yml` builds the web bundle and the Windows and Linux
 desktop packages on every pull request and push to `main`, and keeps the
-packages as downloadable workflow artifacts for a week. It checks that the
-app builds, not that it behaves.
+packages as downloadable workflow artifacts for a week.
 
-There is no automated test suite. Verification is manual:
+A small [vitest](https://vitest.dev) suite in `app/test/` runs in CI (after the
+web build) and locally with `npm test` (from `app/`). It guards the
+engine/export regressions manual checks kept missing: the `StateMap`
+element-name parser, sequence round-trip through the exporter, and the
+photon-v2.2 SequenceBuilder methods. It does not replace the manual pass:
 
 1. `npm run build` exits clean.
 2. With the dev server running and the browser console open, select each bundled
@@ -238,7 +241,7 @@ There is no automated test suite. Verification is manual:
    through the Code tab (or reload it) to confirm it round-trips.
 
 `app/src/engine/` and `app/src/lua/` are pure functions over data with no DOM
-access and are the natural first target if a suite is added.
+access, which is why the suite targets them first.
 
 ## Layout
 

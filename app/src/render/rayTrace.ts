@@ -42,6 +42,7 @@ export const rtUniforms = {
 	rtSoftLights: { value: 6 },
 	/** The ground: its plane (normal, offset), its disc (centre, radius) and
 	 * its albedo, so bounce rays can land on it without it being in the BVH. */
+	rtFloorShadows: { value: 1 },
 	rtGround: { value: new THREE.Vector4(0, 0, 1, 1e6) },
 	rtGroundCentre: { value: new THREE.Vector4() },
 	rtGroundAlbedo: { value: new THREE.Vector3() },
@@ -62,6 +63,7 @@ uniform vec3 rtDir[${MAX_RT_LIGHTS}];
 uniform vec3 rtColor[${MAX_RT_LIGHTS}];
 uniform vec4 rtParams[${MAX_RT_LIGHTS}];
 uniform float rtBounce;
+uniform float rtFloorShadows;
 uniform int rtShadowSamples;
 uniform int rtSoftLights;
 uniform vec4 rtGround;
@@ -158,15 +160,26 @@ const FRAG_LIGHTS = /* glsl */ `
 		vec3 radiance = rtColor[ i ] * emit / ( d2 + r * r );
 		if ( max( radiance.r, max( radiance.g, radiance.b ) ) * nDotL < 0.003 ) continue;
 		float visible = 1.0;
+		#ifdef RT_NO_BOUNCE
+		// The floor fills most of the picture, so it only pays for a shadow
+		// ray where a light is really adding something to that spot.
+		bool rtTrace = rtFloorShadows > 0.5 && max( radiance.r, max( radiance.g, radiance.b ) ) * nDotL > 0.04;
+		#else
+		const bool rtTrace = true;
+		#endif
 		#ifndef RT_UNSHADOWED
-		if ( rtHasBvh == 1 ) {
+		if ( rtHasBvh == 1 && rtTrace ) {
 			// Soft shadows: aim at points spread over the emitter's disc.
 			vec3 t1 = normalize( cross( L, abs( L.z ) < 0.9 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 1.0, 0.0, 0.0 ) ) );
 			vec3 t2 = cross( L, t1 );
 			float skip = 0.75 + r * 0.3 + rtParams[ i ].w;
 			visible = 0.0;
 			// The lights arrive strongest first; only those get the full spread.
+			#ifdef RT_NO_BOUNCE
+			int samples = 1;
+			#else
 			int samples = i < rtSoftLights ? rtShadowSamples : 1;
+			#endif
 			for ( int s = 0; s < ${SHADOW_SAMPLES}; s ++ ) {
 				if ( s >= samples ) break;
 				float a = ( float( s ) * 2.39996323 ) + rtNoise * 6.2831853;
@@ -190,7 +203,7 @@ const FRAG_LIGHTS = /* glsl */ `
 
 	// One bounce: look around the hemisphere, and where a ray lands on the
 	// model or the ground, take the light that surface is receiving.
-	#ifndef RT_UNSHADOWED
+	#if ! defined( RT_UNSHADOWED ) && ! defined( RT_NO_BOUNCE )
 	if ( rtBounce > 0.0 ) {
 		vec3 b1 = normalize( cross( rtN, abs( rtN.z ) < 0.9 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 1.0, 0.0, 0.0 ) ) );
 		vec3 b2 = cross( rtN, b1 );
@@ -274,9 +287,12 @@ export function setRayTraced(material: THREE.Material, on: boolean): void {
 		material.customProgramCacheKey = () => key.call(material) + "|rt";
 	}
 	const has = !!material.defines && "RT_LIGHTS" in material.defines;
-	// A material can ask to keep its rays (the ground: one layer, and the
-	// shadows on it are the point).
-	const unshadowed = on && material.transparent && !material.userData.rtShadows;
+	// A material can ask to keep its shadow rays (the ground: one layer, and
+	// the shadows on it are the point). It still skips the bounce, which is
+	// most of the cost and adds little to a floor.
+	const keepsShadows = !!material.userData.rtShadows;
+	const unshadowed = on && material.transparent && !keepsShadows;
+	if (on && keepsShadows) (material.defines ??= {}).RT_NO_BOUNCE = "";
 	const hasUnshadowed = !!material.defines && "RT_UNSHADOWED" in material.defines;
 	if (has === on && hasUnshadowed === unshadowed) return;
 	material.defines ??= {};
@@ -341,5 +357,7 @@ export function setRayTraceQuality(q: RayTraceQuality): number {
 	rtUniforms.rtShadowSamples.value = q === "low" ? 1 : SHADOW_SAMPLES;
 	rtUniforms.rtSoftLights.value = q === "low" ? 0 : q === "medium" ? 3 : 6;
 	rtUniforms.rtBounce.value = q === "high" ? 1 : 0;
+	// The floor's shadows cost about as much as everything else together.
+	rtUniforms.rtFloorShadows.value = q === "high" ? 1 : 0;
 	return q === "low" ? MAX_RT_LIGHTS / 2 : MAX_RT_LIGHTS;
 }

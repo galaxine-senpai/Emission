@@ -195,7 +195,9 @@ pixel fires many rays through the model. Three things keep that affordable: a
 depth pre-pass, so only the surface you can see at each pixel is ray traced
 and not the parts hidden behind it; shadow rays that stop at the first thing
 they hit and never search past the light; and see-through parts (domes,
-lenses) that are lit by the same lights without firing rays of their own. The view always draws at the window's
+lenses) that are lit by the same lights without firing rays of their own. The ground is
+added to the backdrop, so unlit ground is invisible on a dark or a light one;
+at High quality it also shows the lightbar's shadow. The view always draws at the window's
 full resolution; the "Ray-tracing quality" setting is what trades quality for
 speed (Low: one hard shadow ray per light, half the lights, no bounce; Medium:
 soft shadows; High: soft shadows and the bounce).

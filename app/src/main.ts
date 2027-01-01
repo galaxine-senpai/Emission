@@ -188,7 +188,7 @@ app.innerHTML = `
             <label class="switch"><input type="checkbox" data-setting="rayTraced" /><span></span></label>
           </div>
           <div class="setting">
-            <div><div class="setting-name">Ray-tracing quality</div><div class="setting-help">Low: hard shadows, fewer lights. Medium: soft shadows. High: soft shadows and one bounce of light. Lower it if ray tracing runs slowly; the picture stays at full resolution either way.</div></div>
+            <div><div class="setting-name">Ray-tracing quality</div><div class="setting-help">Low: hard shadows, fewer lights. Medium: soft shadows. High: soft shadows, one bounce of light, and the lightbar's shadow on the ground. Lower it if ray tracing runs slowly; the picture stays at full resolution either way.</div></div>
             <div class="segmented" data-setting="rtQuality">
               <button data-value="low">Low</button><button data-value="medium">Medium</button><button data-value="high">High</button>
             </div>

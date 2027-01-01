@@ -46,8 +46,21 @@ function serializeValue(v: unknown, indent: string): string {
 	if (typeof v === "boolean") return String(v);
 	if (typeof v === "string") return luaString(v);
 	if (Array.isArray(v)) {
-		if (v.length === 0) return "{}";
-		const items = v.map((item) => serializeValue(item, indent + "\t"));
+		// A SequenceBuilder chain (:SetRepeating / :SetTiming / :SetVariableTiming
+		// / :SetRestartFrame / :SetDrift) produces a dense array PLUS enumerable
+		// named props (IsRepeating/FrameDuration/VariableFrameDuration/
+		// RestartFrame/DriftInterval) tacked on by loader.ts -- these must
+		// round-trip alongside the positional steps, not be silently dropped.
+		// `_previous` is SequenceBuilder's internal scratch field, never read
+		// back, so it's excluded (re-emitting it would just be export noise).
+		const namedKeys = Object.keys(v).filter(
+			(k) => !/^\d+$/.test(k) && !k.startsWith("_") && (v as unknown as Record<string, unknown>)[k] !== undefined,
+		);
+		if (v.length === 0 && namedKeys.length === 0) return "{}";
+		const items = [
+			...v.map((item) => serializeValue(item, indent + "\t")),
+			...namedKeys.map((k) => `${keyLiteral(k)} = ${serializeValue((v as unknown as Record<string, unknown>)[k], indent + "\t")}`),
+		];
 		if (items.every((s) => !s.includes("\n")) && items.join(", ").length < 90) {
 			return `{ ${items.join(", ")} }`;
 		}

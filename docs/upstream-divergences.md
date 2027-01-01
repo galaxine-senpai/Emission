@@ -7,7 +7,19 @@ it is recorded here.
 
 ## Deliberate divergences from Photon 2
 
-None affecting simulation output at present. `app/src/engine/player.ts` resolves
+`Photon2.SequenceBuilder:SetDrift()` (photon-v2.2) is supported at the data
+level — `DriftInterval` is parsed and round-trips through load and export — but
+the simulator does not reproduce its *playback*. Upstream drift makes each
+element randomly fall one step behind, re-rolling a few times per
+`DriftInterval` seconds (`photon-v2-src/lua/photon-v2/meta/sequence.lua`,
+`ApplyDriftingFrame`); the player plays a drifting sequence in step instead. No
+bundled component uses `SetDrift`, so nothing is affected today. `shortcut:
+stochastic per-element timing is unimplemented; add it to player.ts if a
+component adopts SetDrift`. The sibling `:SetRestartFrame()` (also photon-v2.2)
+*is* reproduced — `repeatingStepCursor` in `player.ts` mirrors upstream's
+`getStepIndex`.
+
+`app/src/engine/player.ts` resolves
 `COMPONENT.VirtualOutputs` exactly like Photon 2's `Component:ApplyModeUpdate`
 (`photon-v2-src/lua/photon-v2/meta/lighting_component.lua:620-638`): mode entries
 are walked in array order and the first whose conditions are all satisfied wins,

@@ -5,6 +5,18 @@ import { parseStateToken, mixRGB } from "./color";
  * backstop for components that declare an invalid FrameDuration. */
 const FALLBACK_FRAME_DURATION = 1 / 24;
 
+/** Photon2 sequence.lua `getStepIndex`, 0-based. `pos` is the running step
+ * counter (may run past the end); `restartFrame` is the 1-based step a
+ * repeating sequence loops back to after its last one -- steps before it play
+ * once per start. `restartFrame <= 1` is a plain wrap over the whole sequence. */
+export function repeatingStepCursor(pos: number, stepCount: number, restartFrame: number): number {
+	if (restartFrame <= 1) return (((pos % stepCount) + stepCount) % stepCount);
+	const pos1 = pos + 1; // Photon2 positions are 1-based
+	if (pos1 <= stepCount) return Math.max(0, pos1 - 1);
+	const cycle = stepCount - restartFrame + 1;
+	return restartFrame - 1 + ((pos1 - restartFrame) % cycle);
+}
+
 interface BoneRuntime {
 	angle: number; // degrees, [0, 360)
 	headingToEnd: boolean; // Sweep only: currently travelling toward sweepEnd vs sweepStart
@@ -283,9 +295,15 @@ export class ComponentPlayer {
 			// round(stepCount * deg/360) so identical patterns on sibling
 			// segments run out of step. Only meaningful for a repeating
 			// sequence; a non-repeating one clamps to its last frame either way.
+			// Upstream sizes the phase on the *repeating* part
+			// (stepCount - restartFrame + 1), so a restartFrame > 1 combined with
+			// phasing diverges slightly -- no bundled component pairs them.
+			// shortcut: SetDrift's DriftInterval playback (random per-element
+			// lateness) is not reproduced; drifting sequences play in step. Add
+			// per-element jitter here if a component ever adopts SetDrift.
 			const phaseOffset = act.phaseDegrees ? Math.round(stepCount * (act.phaseDegrees / 360)) : 0;
 			const cursor = sequence.isRepeating
-				? (((rawIndex + phaseOffset) % stepCount) + stepCount) % stepCount
+				? repeatingStepCursor(rawIndex + phaseOffset, stepCount, sequence.restartFrame ?? 1)
 				: Math.min(rawIndex, stepCount - 1);
 			const frameNum = sequence.steps[cursor] ?? 0;
 			const frame = seg.frames[frameNum] ?? seg.frames[0];

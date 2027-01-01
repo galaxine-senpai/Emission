@@ -82,6 +82,7 @@ export default defineConfig({
 		},
 	},
 	define: {
+		__APP_VERSION__: JSON.stringify(JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8")).version),
 		"process.env.FENGARICONF": "undefined",
 	},
 });

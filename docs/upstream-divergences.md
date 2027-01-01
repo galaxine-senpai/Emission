@@ -7,7 +7,19 @@ it is recorded here.
 
 ## Deliberate divergences from Photon 2
 
-None affecting simulation output at present. `app/src/engine/player.ts` resolves
+`Photon2.SequenceBuilder:SetDrift()` (photon-v2.2) is supported at the data
+level — `DriftInterval` is parsed and round-trips through load and export — but
+the simulator does not reproduce its *playback*. Upstream drift makes each
+element randomly fall one step behind, re-rolling a few times per
+`DriftInterval` seconds (`photon-v2-src/lua/photon-v2/meta/sequence.lua`,
+`ApplyDriftingFrame`); the player plays a drifting sequence in step instead. No
+bundled component uses `SetDrift`, so nothing is affected today. `shortcut:
+stochastic per-element timing is unimplemented; add it to player.ts if a
+component adopts SetDrift`. The sibling `:SetRestartFrame()` (also photon-v2.2)
+*is* reproduced — `repeatingStepCursor` in `player.ts` mirrors upstream's
+`getStepIndex`.
+
+`app/src/engine/player.ts` resolves
 `COMPONENT.VirtualOutputs` exactly like Photon 2's `Component:ApplyModeUpdate`
 (`photon-v2-src/lua/photon-v2/meta/lighting_component.lua:620-638`): mode entries
 are walked in array order and the first whose conditions are all satisfied wins,
@@ -31,11 +43,13 @@ ship. What that does and does not expose:
   runs in `prebuild` and fails the build if any `innerHTML`/`outerHTML` sink
   interpolates an unescaped value without an explicit `// html-safe:` note, so a
   future change cannot silently turn this into an XSS sink.
-- **Supply chain.** The source is `github.com/photonle/Photon-v2`, branch `main`
-  (there are no upstream tags or releases to pin to). A compromise of that
-  branch would let an attacker's Lua run on the next check for any user who has
-  the feature enabled — blast radius as above (tab DoS + attacker-controlled
-  text), not RCE.
+- **Supply chain.** The source is `github.com/photonle/Photon-v2`, branch
+  `photon-v2.2` (there are no upstream tags or releases to pin to; this is the
+  in-progress pre-release branch, so it moves more often and is less stable than
+  `main` — expect the update check to surface changes more frequently). A
+  compromise of that branch would let an attacker's Lua run on the next check
+  for any user who has the feature enabled — blast radius as above (tab DoS +
+  attacker-controlled text), not RCE.
 
 Mitigations in place: the feature is **opt-in and off by default**; a check does
 **zero downloads** (it diffs git blob hashes from the Contents API against a
@@ -79,5 +93,5 @@ before `PARKING`, with `HEADLIGHTS`'s conditions a strict subset of
 
 Upstream reordered the two entries (`PARKING` first) in December 2026. This
 tool's `applyFeatures` in `app/src/engine/compiler.ts` follows the new order as
-of Photon 2 commit `6d9ef86`, and the dashboard now exposes `Vehicle.Engine`
-so the mode can be reached.
+of Photon 2 commit `64e2a198` (branch `photon-v2.2`), and the dashboard now
+exposes `Vehicle.Engine` so the mode can be reached.

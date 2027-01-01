@@ -47,15 +47,19 @@ export function parseStateMap(
 				return tok;
 			});
 		} else {
-			const asNumber = Number(block);
-			if (block !== "" && !Number.isNaN(asNumber)) {
-				result[asNumber] = current;
-			} else {
-				const group = lightGroups[block];
-				if (!group) throw new Error(`Invalid light group [${block}]`);
+			// Photon 2 photon-v2.2 resolves the token via ComponentBuilder.ParseElementName:
+			// a known ElementGroups name wins over a numeric reading, and only
+			// whole-number tokens count as element indices (a non-integer falls
+			// through to the group lookup and errors).
+			const group = lightGroups[block];
+			if (group) {
 				for (const elementIndex of group) {
 					result[elementIndex] = current;
 				}
+			} else if (block !== "" && Number.isInteger(Number(block))) {
+				result[Number(block)] = current;
+			} else {
+				throw new Error(`Invalid light group [${block}]`);
 			}
 		}
 	}

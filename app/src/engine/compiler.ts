@@ -151,7 +151,7 @@ function applyFeatures(raw: RawComponent): RawComponent {
 	if (features.AutomaticHeadlights) {
 		// First satisfied entry wins (see player.ts), so PARKING -- whose
 		// conditions are a superset of HEADLIGHTS' -- has to come first. Matches
-		// upstream SetupAutomaticVehicleLighting as of Photon 2 6d9ef86.
+		// upstream SetupAutomaticVehicleLighting as of Photon 2 photon-v2.2 (64e2a198).
 		virtualOutputs["Vehicle.AutomaticLighting"] = [
 			{
 				Mode: "PARKING",
@@ -504,12 +504,18 @@ export function compileComponent(rawInput: RawComponent, opts: CompileOptions = 
 		const sequences: Record<string, CompiledSequence> = {};
 		for (const [seqName, seqRaw] of Object.entries((segRaw as RawSegment).Sequences || {})) {
 			const arr = (Array.isArray(seqRaw) ? seqRaw : []) as number[] & Record<string, unknown>;
+			// RestartFrame is 1-based; an out-of-range value restarts at 1, as
+			// Photon2's Sequence.New warns and falls back (sequence.lua).
+			const restart = arr.RestartFrame;
+			const restartFrame =
+				typeof restart === "number" && Number.isInteger(restart) && restart >= 1 && restart <= arr.length ? restart : undefined;
 			sequences[seqName] = {
 				name: seqName,
 				steps: [...arr],
 				frameDuration: typeof arr.FrameDuration === "number" ? arr.FrameDuration : undefined,
 				variableFrameDuration: normalizeVariableFrameDuration(arr.VariableFrameDuration),
 				isRepeating: arr.IsRepeating === undefined ? true : Boolean(arr.IsRepeating),
+				restartFrame,
 			};
 		}
 

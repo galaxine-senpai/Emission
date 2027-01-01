@@ -32,6 +32,8 @@ jobs:
       - run: npm ci
       # Type check, innerHTML sink check, then the Vite build.
       - run: npm run build
+      # Engine/export regression suite (vitest).
+      - run: npm test
 
   desktop:
     name: Desktop (${{ matrix.name }})

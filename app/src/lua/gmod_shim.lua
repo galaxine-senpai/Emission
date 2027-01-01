@@ -294,6 +294,16 @@ function Photon2.Util.UniqueCopy(t)
 	return table.Copy(t)
 end
 
+-- Photon 2 photon-v2.2 debug logging (sh_debug.lua). The sim is headless, so
+-- every channel is a no-op; Declare returns (info, warn, warnOnce) like upstream
+-- so a component that does `local _, warn = Photon2.Debug.Declare(...)` and later
+-- calls warn(...) loads cleanly.
+Photon2.Debug = Photon2.Debug or {}
+local function __ph2_debug_noop() end
+function Photon2.Debug.Declare() return __ph2_debug_noop, __ph2_debug_noop, __ph2_debug_noop end
+Photon2.Debug.Print = __ph2_debug_noop
+Photon2.Debug.PrintF = __ph2_debug_noop
+
 -- Ported verbatim from lua/photon-v2/sh_component_builder.lua (a
 -- self-contained frame-table generator for federal Signal SignalMaster-style
 -- arrow-stick components; pure data, no GMod API calls beyond SequenceBuilder).

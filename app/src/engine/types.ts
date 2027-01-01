@@ -101,6 +101,8 @@ export type RawSequenceValue =
 			IsRepeating?: boolean;
 			FrameDuration?: number;
 			VariableFrameDuration?: { Slow: number; Fast: number; Rate: number };
+			RestartFrame?: number;
+			DriftInterval?: number;
 	  });
 
 // ===== Compiled runtime model =====
@@ -200,6 +202,10 @@ export interface CompiledSequence {
 	frameDuration?: number;
 	variableFrameDuration?: { slow: number; fast: number; rate: number };
 	isRepeating: boolean;
+	/** 1-based step a repeating sequence loops back to after its last one
+	 * (Photon2 `:SetRestartFrame()`); steps before it play once per start.
+	 * Omitted (or out of range) means restart at step 1. */
+	restartFrame?: number;
 }
 
 export interface CompiledSegment {

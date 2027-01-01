@@ -274,7 +274,9 @@ export function setRayTraced(material: THREE.Material, on: boolean): void {
 		material.customProgramCacheKey = () => key.call(material) + "|rt";
 	}
 	const has = !!material.defines && "RT_LIGHTS" in material.defines;
-	const unshadowed = on && material.transparent;
+	// A material can ask to keep its rays (the ground: one layer, and the
+	// shadows on it are the point).
+	const unshadowed = on && material.transparent && !material.userData.rtShadows;
 	const hasUnshadowed = !!material.defines && "RT_UNSHADOWED" in material.defines;
 	if (has === on && hasUnshadowed === unshadowed) return;
 	material.defines ??= {};

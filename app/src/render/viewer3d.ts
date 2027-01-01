@@ -391,6 +391,12 @@ export class Viewer3D {
 				this.groundEnv = dark;
 			}
 			this.groundMat ??= new THREE.MeshStandardMaterial({ color: 0x45474b, roughness: 0.5, metalness: 0, alphaMap: radialTexture([[0, 1], [0.3, 1], [1, 0]], 256), transparent: true, envMap: this.groundEnv });
+			// Added to the backdrop, not painted over it: unlit ground is then
+			// invisible on any backdrop, where an opaque dark floor showed as
+			// a grey disc on a light one.
+			this.groundMat.blending = THREE.AdditiveBlending;
+			this.groundMat.depthWrite = false;
+			this.groundMat.userData.rtShadows = true;
 			const ground = new THREE.Mesh(new THREE.CircleGeometry(reach, 64), this.groundMat);
 			// Just under the component, where a vehicle's roof would be.
 			const c = built.bounds.getCenter(this.tmpV);

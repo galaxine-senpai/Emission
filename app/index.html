@@ -5,8 +5,166 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Emission</title>
+    <!-- Startup animation. Inline and CSS-only so it plays while the bundle
+         loads and hides itself without any script. Only transform and opacity
+         are animated, because the main thread is busy at startup. Colours are
+         fixed: theme tokens do not exist yet, and #141517 is the window colour
+         the Tauri shell paints first (src-tauri/src/main.rs).
+
+         The lightbar is the Whelen Liberty (48") as the app's own 3D viewer
+         draws it: three stills (off, the red half and the blue half of its
+         MODE2 warning pattern) captured on a flat #141517 backdrop, 960x360
+         shown at half size. The flare starts on the blue module nearest the
+         middle, which sits at (220.5, 89) in the displayed image. -->
+    <style>
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: grid;
+        place-items: center;
+        background: #141517;
+        pointer-events: none;
+        animation: sp-out 3s linear both;
+      }
+      .sp-stage {
+        position: relative;
+        width: 480px;
+        height: 240px;
+      }
+      .sp-bar {
+        animation: sp-bar 3s linear both;
+      }
+      .sp-bar img {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 480px;
+        height: 180px;
+      }
+      .sp-bar .sp-blue {
+        animation: sp-blue 3s linear both;
+      }
+      .sp-bar .sp-red {
+        animation: sp-red 3s linear both;
+      }
+      /* id selector: beats the app's global `svg` rule (16px, stroked) */
+      #splash svg {
+        position: absolute;
+        left: 130px;
+        top: -15px;
+        width: 220px;
+        height: 220px;
+        stroke: none;
+        animation: sp-flare 3s linear both;
+      }
+      #splash svg.sp-white {
+        animation-name: sp-white;
+      }
+      #splash svg.sp-hot {
+        animation-name: sp-hot;
+      }
+      .sp-word {
+        position: absolute;
+        top: 180px;
+        width: 100%;
+        text-align: center;
+        font: 600 26px "Geist Variable", "Segoe UI", system-ui, sans-serif;
+        letter-spacing: -0.02em;
+        color: #eceef2;
+        animation: sp-word 3s linear both;
+      }
+      /* Blue and red halves alternate, under three flashes a second. */
+      @keyframes sp-blue {
+        0%, 4.9% { opacity: 0; }
+        5%, 11.6% { opacity: 1; }
+        11.7%, 28.2% { opacity: 0; }
+        28.3%, 35% { opacity: 1; }
+        35.1%, 51.6% { opacity: 0; }
+        51.7%, 100% { opacity: 1; }
+      }
+      @keyframes sp-red {
+        0%, 16.6% { opacity: 0; }
+        16.7%, 23.3% { opacity: 1; }
+        23.4%, 39.9% { opacity: 0; }
+        40%, 46.6% { opacity: 1; }
+        46.7%, 100% { opacity: 0; }
+      }
+      @keyframes sp-bar {
+        0% { opacity: 0; }
+        4%, 56% { opacity: 1; }
+        66%, 100% { opacity: 0; }
+      }
+      /* On the third blue flash the flare grows out of one lit module. */
+      @keyframes sp-flare {
+        0%, 51.6% { opacity: 0; transform: translate(-19.5px, -6px) scale(0.07); }
+        51.7% { opacity: 1; transform: translate(-19.5px, -6px) scale(0.07); animation-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1); }
+        68%, 100% { opacity: 1; transform: none; }
+      }
+      /* Blue and white copies sit on top and fade in turn, so the flare goes
+         blue, white-hot, amber. (Blue fading straight onto amber passes through grey.) */
+      @keyframes sp-hot {
+        0%, 51.6% { opacity: 0; transform: translate(-19.5px, -6px) scale(0.07); }
+        51.7% { opacity: 1; transform: translate(-19.5px, -6px) scale(0.07); animation-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1); }
+        57% { opacity: 1; }
+        66% { opacity: 0; }
+        68%, 100% { opacity: 0; transform: none; }
+      }
+      @keyframes sp-white {
+        0%, 51.6% { opacity: 0; transform: translate(-19.5px, -6px) scale(0.07); }
+        51.7% { opacity: 1; transform: translate(-19.5px, -6px) scale(0.07); animation-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1); }
+        64% { opacity: 1; }
+        68% { transform: none; }
+        80%, 100% { opacity: 0; transform: none; }
+      }
+      @keyframes sp-word {
+        0%, 64% { opacity: 0; transform: translateY(6px); }
+        76%, 100% { opacity: 1; transform: none; }
+      }
+      @keyframes sp-out {
+        0%, 90% { opacity: 1; visibility: visible; }
+        100% { opacity: 0; visibility: hidden; }
+      }
+      @media (max-width: 520px) {
+        .sp-stage { transform: scale(0.62); }
+      }
+      /* No flashing: show the finished logo briefly, then fade. */
+      @media (prefers-reduced-motion: reduce) {
+        #splash { animation-duration: 1.4s; }
+        .sp-bar, #splash svg.sp-hot, #splash svg.sp-white { display: none; }
+        #splash svg, .sp-word { animation: none; }
+      }
+    </style>
   </head>
   <body>
+    <div id="splash" aria-hidden="true">
+      <div class="sp-stage">
+        <div class="sp-bar">
+          <img src="/splash-liberty-off.webp" alt="" />
+          <img class="sp-red" src="/splash-liberty-red.webp" alt="" />
+          <img class="sp-blue" src="/splash-liberty-blue.webp" alt="" />
+        </div>
+        <svg viewBox="0 0 64 64">
+          <defs>
+            <filter id="sp-blur" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5" /></filter>
+            <path id="sp-ray" d="M32 17Q34.5 29.5 60 32Q34.5 34.5 32 47Q29.5 34.5 4 32Q29.5 29.5 32 17z" />
+          </defs>
+          <use href="#sp-ray" fill="#f2a33a" filter="url(#sp-blur)" opacity="0.9" />
+          <use href="#sp-ray" fill="#f2a33a" />
+          <ellipse cx="32" cy="32" rx="9" ry="3.2" fill="#fff" />
+        </svg>
+        <svg class="sp-white" viewBox="0 0 64 64">
+          <use href="#sp-ray" fill="#fff" filter="url(#sp-blur)" opacity="0.9" />
+          <use href="#sp-ray" fill="#fff" />
+        </svg>
+        <svg class="sp-hot" viewBox="0 0 64 64">
+          <use href="#sp-ray" fill="#4da3ff" filter="url(#sp-blur)" opacity="0.9" />
+          <use href="#sp-ray" fill="#4da3ff" />
+          <ellipse cx="32" cy="32" rx="9" ry="3.2" fill="#fff" />
+        </svg>
+        <div class="sp-word">Emission</div>
+      </div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

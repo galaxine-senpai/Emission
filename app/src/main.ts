@@ -48,7 +48,7 @@ const app = document.getElementById("app")!;
 // html-safe: static markup; the only interpolations are the ICON constants above
 app.innerHTML = `
   <header class="topbar">
-    <span class="brand">Emission</span>
+    <span class="brand"><img src="favicon.svg" alt="" />Emission</span>
     <button id="library-open" class="picker" aria-haspopup="dialog" aria-controls="library-drawer" title="Choose a lightbar (Ctrl+K)">
       <span id="viewer-title" class="picker-title">Choose a lightbar</span>
       ${ICON.chevron}
